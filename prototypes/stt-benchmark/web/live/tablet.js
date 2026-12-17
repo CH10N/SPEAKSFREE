@@ -240,13 +240,26 @@ async function refresh() {
     lastStatus = await response.json();
     reloadIfAppRestarted(lastStatus);
     failures = 0;
-    el.offline.classList.add('hidden');
+    showHealth(lastStatus.health);
     detectJoinIns(lastStatus);
     render();
   } catch (error) {
     failures += 1;
-    if (failures >= 8) el.offline.classList.remove('hidden');
+    // One missed poll is normal on wifi; only say something after ~2 s.
+    if (failures >= 8) showWaiting('Even geduld… de laptop is even niet bereikbaar.');
   }
+}
+
+// Calm notice while something comes back by itself; the text stays readable.
+function showWaiting(text) {
+  el.offline.textContent = text;
+  el.offline.classList.remove('hidden');
+}
+
+function showHealth(health) {
+  if (health === 'audio') showWaiting('Even geduld… de microfoons komen terug.');
+  else if (health === 'model') showWaiting('Even geduld… de ondertiteling start opnieuw.');
+  else el.offline.classList.add('hidden');
 }
 
 // Screen stays on: Wake Lock where the browser allows it, else a tip in the panel.

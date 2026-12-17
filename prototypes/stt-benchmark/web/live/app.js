@@ -163,7 +163,9 @@ function buildSpeakerCards(channels) {
 function renderStatus(status) {
   buildSpeakerCards(status.channels);
   currentStatus = status;
-  elements.badge.textContent = status.calibrating ? 'Kalibreert…' : status.running ? 'Luistert' : 'Gepauzeerd';
+  elements.badge.textContent = status.health === 'audio' ? 'Microfoon herstellen…'
+    : status.health === 'model' ? 'Model start opnieuw…'
+    : status.calibrating ? 'Kalibreert…' : status.running ? 'Luistert' : 'Gepauzeerd';
   elements.badge.className = `status-badge ${status.calibrating ? 'waiting' : status.running ? 'live' : 'paused'}`;
   elements.listen.textContent = status.running ? 'Pauzeren' : 'Start luisteren';
   elements.deviceName.textContent = status.device.name;
@@ -175,7 +177,8 @@ function renderStatus(status) {
     elements.thresholds[index].textContent = channel.calibrating
       ? 'grens wordt gemeten…'
       : `grens ${channel.start_threshold_dbfs.toFixed(0)} dBFS`;
-    elements.active[index].textContent = channel.calibrating ? 'Kalibreert…' : channel.active ? 'Luistert…' : 'Stil';
+    elements.active[index].textContent = channel.no_signal ? 'Geen signaal: zender aan en binnen bereik?'
+    : channel.calibrating ? 'Kalibreert…' : channel.active ? 'Luistert…' : 'Stil';
     elements.active[index].classList.toggle('active', channel.active);
     if (document.activeElement !== elements.names[index]) elements.names[index].value = channel.speaker;
   });

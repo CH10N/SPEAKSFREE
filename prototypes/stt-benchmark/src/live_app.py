@@ -390,6 +390,16 @@ class DjiLiveService:
         self.pending_serials: set[tuple[int, int]] = set()
         self.last_stream_status = ""
         self.audio_error: str | None = None
+        # Self-healing: the watchdog brings the microphone back by itself after
+        # a USB hiccup, unless someone pressed Stop on purpose.
+        self.want_running = bool(auto_start)
+        self.last_block_at = time.monotonic()
+        self.last_reconnect_try = 0.0
+        self.audio_reconnects = 0
+        self.audio_recovering = False
+        # Per channel: last moment the signal was not digital silence. A DJI
+        # transmitter that is off or out of range gives (near) zero samples.
+        self.last_signal_at: list[float] = []
         if demo is not None:
             # The demo mixes channels in software, so one channel can never leak
             # into the other: the crosstalk filter would only throw away real
@@ -451,8 +461,16 @@ class DjiLiveService:
                 target=self._partial_loop, name="dji-live-words", daemon=True
             )
             self.partial_thread.start()
+        self.watchdog_thread = threading.Thread(
+            target=self._watchdog_loop, name="dji-watchdog", daemon=True
+        )
+        self.watchdog_thread.start()
         if auto_start:
-            self.start_capture()
+            try:
+                self.start_capture()
+            except Exception:
+                # Receiver not plugged in yet: the watchdog keeps trying.
+                pass
 
     def _sync_speakers(self) -> None:
         """One name and colour per processed channel; keeps names already set."""
@@ -538,12 +556,14 @@ class DjiLiveService:
     def _callback(self, indata, _frames, _time_info, status) -> None:
         if status:
             self.last_stream_status = str(status)
+        self.last_block_at = time.monotonic()
         try:
             self.audio_queue.put_nowait(indata.copy())
         except queue.Full:
             self.dropped_blocks += 1
 
     def _raw_callback(self, block: np.ndarray) -> None:
+        self.last_block_at = time.monotonic()
         try:
             self.audio_queue.put_nowait(block)
         except queue.Full:
@@ -605,8 +625,10 @@ class DjiLiveService:
                     self.channel_active = [False for _ in range(self.channels)]
                     self._sync_speakers()
                 self.running = True
+                self.want_running = True
                 self.audio_error = None
                 self.last_stream_status = ""
+                self.last_block_at = time.monotonic()
             except Exception as exc:
                 self.stream = None
                 self.running = False
@@ -623,6 +645,54 @@ class DjiLiveService:
                 self.stream = None
             self.running = False
             self.channel_active = [False for _ in self.channel_active]
+
+    def user_stop(self) -> None:
+        """Stop pressed on purpose: the watchdog leaves the microphone off."""
+        self.want_running = False
+        self.stop_capture()
+
+    def user_start(self) -> None:
+        self.want_running = True
+        self.start_capture()
+
+    def _watchdog_loop(self) -> None:
+        while not self.stop_event.wait(1.0):
+            try:
+                self._watchdog_tick(time.monotonic())
+            except Exception:
+                pass  # never let the watchdog itself die
+
+    def _watchdog_tick(self, now: float) -> None:
+        """Bring the microphone back after it dropped out or stalled."""
+        with self.lock:
+            stalled = self.running and now - self.last_block_at > 4.0
+            dropped = not self.running
+            should_fix = self.want_running and (stalled or dropped)
+            self.audio_recovering = should_fix
+            if not should_fix or now - self.last_reconnect_try < 5.0:
+                return
+            self.last_reconnect_try = now
+        try:
+            self.reconnect()
+        except Exception as exc:
+            with self.lock:
+                self.audio_error = (
+                    f"Microfoon kwijt ({type(exc).__name__}). Ik probeer het steeds opnieuw; "
+                    "controleer de USB-stekker van de ontvanger."
+                )
+            return
+        with self.lock:
+            self.audio_reconnects += 1
+            self.audio_recovering = False
+
+    def health(self) -> str:
+        """ok, audio (microphone coming back) or model (speech model restarting)."""
+        for engine in (self.engine, self.partial_engine):
+            if getattr(engine, "restarting", False):
+                return "model"
+        if self.audio_recovering:
+            return "audio"
+        return "ok"
 
     def reconnect(self) -> None:
         """Refresh device metadata and restart the native RAW WASAPI stream."""
@@ -700,9 +770,15 @@ class DjiLiveService:
                 input_peaks.append(
                     float(np.max(np.abs(input_mono))) if input_mono.size else 0.0
                 )
+            now = time.monotonic()
             with self.lock:
                 self.input_levels = input_levels
                 self.input_peaks = input_peaks
+                if len(self.last_signal_at) != len(input_peaks):
+                    self.last_signal_at = [now for _ in input_peaks]
+                for input_index, peak in enumerate(input_peaks):
+                    if peak > 1e-5:
+                        self.last_signal_at[input_index] = now
             completed: list[CompletedUtterance | None] = []
             for index in range(self.channels):
                 mono = block[:, index]
@@ -875,6 +951,8 @@ class DjiLiveService:
         started = time.perf_counter()
         try:
             raw, text = self._transcribe(temporary_root, utterance.samples)
+            with self.lock:
+                self.model_error = None  # working again after a restart
             if text:
                 self._publish(utterance, text, raw, time.perf_counter() - started)
         except Exception as exc:
@@ -1112,6 +1190,11 @@ class DjiLiveService:
                         "calibration_progress": round(
                             segmenter.calibration_progress, 3
                         ),
+                        "no_signal": bool(
+                            self.running
+                            and index < len(self.last_signal_at)
+                            and time.monotonic() - self.last_signal_at[index] > 8.0
+                        ),
                         "noise_floor_dbfs": round(segmenter.noise_floor_db, 1),
                         "start_threshold_dbfs": round(
                             segmenter.start_threshold_db, 1
@@ -1181,6 +1264,12 @@ class DjiLiveService:
                 "queue": self.inference_queue.qsize(),
                 "stream_status": self.last_stream_status,
                 "audio_error": self.audio_error,
+                "health": self.health(),
+                "audio_reconnects": self.audio_reconnects,
+                "model_restarts": sum(
+                    getattr(engine, "restarts", 0)
+                    for engine in (self.engine, self.partial_engine)
+                ),
             }
 
 
@@ -1265,9 +1354,9 @@ class LiveRequestHandler(BaseHTTPRequestHandler):
             return
         try:
             if path == "/api/start":
-                self.service.start_capture()
+                self.service.user_start()
             elif path == "/api/stop":
-                self.service.stop_capture()
+                self.service.user_stop()
             elif path == "/api/reconnect":
                 self.service.reconnect()
             elif path == "/api/clear":

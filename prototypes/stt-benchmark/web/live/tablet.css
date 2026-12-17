@@ -41,9 +41,9 @@ body {
 .offline {
   flex: none;
   padding: 14px 20px;
-  background: #8a2b1d;
+  background: #3f3b36;
   color: #ffffff;
-  font-size: 30px;
+  font-size: calc(var(--size) * 0.5);
   font-weight: 700;
   text-align: center;
 }

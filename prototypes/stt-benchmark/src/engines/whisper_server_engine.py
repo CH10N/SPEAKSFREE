@@ -108,15 +108,16 @@ class WhisperServerEngine(WhisperCppEngine):
         self.server_path = server_binary_for(config)
         if not self.server_path.is_file():
             raise FileNotFoundError(f"whisper-server ontbreekt: {self.server_path}")
-        self.port = _free_port()
-        self.url = f"http://127.0.0.1:{self.port}/inference"
+        self.start_timeout = start_timeout
         # One request at a time; the live app already uses a single inference queue.
         self.request_lock = threading.Lock()
+        # Restarts after a crash, shown in the app's status.
+        self.restarts = 0
+        self.restarting = False
         command = [
             str(self.server_path),
             "-m", str(self.model_path),
             "--host", "127.0.0.1",
-            "--port", str(self.port),
             "-l", "nl",
             "-t", str(min(self.threads, 8)),
         ]
@@ -138,21 +139,31 @@ class WhisperServerEngine(WhisperCppEngine):
                 "--vad-samples-overlap", str(self.config.get("vad_samples_overlap_seconds", 0.1)),
             ])
         # whisper.cpp only translates with -tr. Deliberately never add it.
+        self.command = command
         log_dir = project_path("results/tmp")
         log_dir.mkdir(parents=True, exist_ok=True)
         self.log_path = log_dir / f"whisper-server-{name}.log"
-        self.log = open(self.log_path, "w", encoding="utf-8", errors="replace")
+        self.log = None
+        self.process = None
+        atexit.register(self.close)
+        self._start_server()
+
+    def _start_server(self) -> None:
+        """Start whisper-server on a fresh port and wait until the model is loaded."""
+        self.port = _free_port()
+        self.url = f"http://127.0.0.1:{self.port}/inference"
+        if self.log is None or self.log.closed:
+            self.log = open(self.log_path, "a", encoding="utf-8", errors="replace")
         started = time.perf_counter()
         self.process = subprocess.Popen(
-            command,
+            self.command + ["--port", str(self.port)],
             stdout=self.log,
             stderr=subprocess.STDOUT,
             cwd=str(self.server_path.parent),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         _kill_with_parent(self.process)
-        atexit.register(self.close)
-        deadline = started + start_timeout
+        deadline = started + self.start_timeout
         while True:
             if self.process.poll() is not None:
                 raise RuntimeError(
@@ -164,7 +175,7 @@ class WhisperServerEngine(WhisperCppEngine):
                 break
             except (urllib.error.URLError, OSError):
                 if time.perf_counter() > deadline:
-                    self.close()
+                    self._stop_process()
                     raise RuntimeError("whisper-server startte niet op tijd")
                 time.sleep(0.25)
         self.model_load_seconds = time.perf_counter() - started
@@ -195,14 +206,39 @@ class WhisperServerEngine(WhisperCppEngine):
             raise RuntimeError(str(payload["error"]))
         return str(payload.get("text", "")).strip()
 
+    def server_alive(self) -> bool:
+        return self.process is not None and self.process.poll() is None
+
+    def restart(self) -> None:
+        """Start the server again after it crashed (GPU driver hiccup, out of memory)."""
+        with self.request_lock:
+            if self.server_alive():
+                return
+            self.restarting = True
+            try:
+                self._stop_process()
+                self._start_server()
+                self.restarts += 1
+            finally:
+                self.restarting = False
+
     def transcribe(self, audio_file: str | Path, near_live: bool = False) -> Transcription:
         audio = inspect_wav(audio_file)
         started = time.perf_counter()
+        wav_bytes = Path(audio.path).read_bytes()
         try:
-            text = self._post(Path(audio.path).read_bytes())
+            text = self._post(wav_bytes)
             status, error = "ok", None
         except Exception as exc:  # report like the CLI adapter, never crash the app
             text, status, error = "", "error", f"{type(exc).__name__}: {exc}"
+            if not self.server_alive():
+                # The server died: start it again and retry this sentence once.
+                try:
+                    self.restart()
+                    text = self._post(wav_bytes)
+                    status, error = "ok", None
+                except Exception as retry_exc:
+                    error = f"{type(retry_exc).__name__}: {retry_exc}"
         elapsed = time.perf_counter() - started
         return Transcription(
             engine=self.name,
@@ -221,7 +257,7 @@ class WhisperServerEngine(WhisperCppEngine):
             error=error,
         )
 
-    def close(self) -> None:
+    def _stop_process(self) -> None:
         process = getattr(self, "process", None)
         if process is not None and process.poll() is None:
             process.terminate()
@@ -229,6 +265,9 @@ class WhisperServerEngine(WhisperCppEngine):
                 process.wait(10)
             except subprocess.TimeoutExpired:
                 process.kill()
+
+    def close(self) -> None:
+        self._stop_process()
         log = getattr(self, "log", None)
         if log is not None and not log.closed:
             log.close()
