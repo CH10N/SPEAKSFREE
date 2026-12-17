@@ -85,6 +85,21 @@ De tablet kan alleen lezen. Pauzeren, namen wijzigen en instellingen kan alleen 
 de laptop zelf (`http://127.0.0.1:8765`). Zonder `-Tablet` blijft alles zoals
 voorheen alleen op de laptop bereikbaar.
 
+**Live woorden.** Terwijl iemand praat, staat wat hij zegt al in grijze schuine
+letters op de tablet. Bij de pauze wordt het de definitieve zin in zwart. Dit werkt
+met ieder model: de app laat het geladen model ongeveer elke 0,7 s het lopende
+fragment opnieuw lezen, alleen als er geen afgeronde zin wacht. Het kost dus extra
+rekenkracht; zet het uit onder **Instellingen → Live woorden op de tablet** als de
+laptop het niet bijhoudt.
+
+**Volgen.** Tik bovenaan op de namen van de mensen met wie oma praat (er komt een ✓).
+Hun tekst blijft groot; wat anderen zeggen wordt klein en lichter. Niemand gekozen
+betekent: iedereen groot.
+
+**Meedoen.** Begint iemand te praten die 20 s of langer stil was, dan verschijnt
+bovenaan groot "*Naam* doet mee" in zijn kleur, en trilt de tablet als die dat kan
+(Android; iPad niet). Tik op de melding om die persoon meteen te volgen.
+
 ### Overspraakfilter
 
 Een dasspeldmicrofoon hoort de buurman ook, alleen zachter. Zonder filter komt

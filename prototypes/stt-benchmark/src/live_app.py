@@ -102,6 +102,7 @@ class CompletedUtterance:
     duration_seconds: float
     completed_at: float
     energy: SegmentEnergy | None = None
+    serial: int = 0
 
     @property
     def started_at(self) -> float:
@@ -322,6 +323,14 @@ class DjiLiveService:
         self.crosstalk_dropped_text = 0
         self.energy_trackers: list[SegmentEnergyTracker] = []
         self.deduplicator = TranscriptDeduplicator()
+        # Live words: grey text of the sentence that is still being spoken.
+        self.live_words = True
+        self.partial_min_seconds = 0.8
+        self.partial_step_seconds = 0.7
+        self.partials: dict[int, dict[str, Any]] = {}
+        self.partial_frames: dict[int, int] = {}
+        self.segment_serial: dict[int, int] = {}
+        self.pending_serials: set[tuple[int, int]] = set()
         self.last_stream_status = ""
         self.audio_error: str | None = None
         self.speakers = [
@@ -540,9 +549,13 @@ class DjiLiveService:
                         self.minimum_voice_dbfs,
                         self.silence_ms,
                     )
+                was_active = self.segmenters[index].active
                 utterance = self.segmenters[index].process(mono, rms)
                 with self.lock:
                     self.channel_active[index] = self.segmenters[index].active
+                    self._track_segment_serial(
+                        index, was_active, self.segmenters[index].active, utterance
+                    )
                 completed.append(utterance)
             self._track_segment_energy(block.shape[0], input_levels, completed)
             for utterance in completed:
@@ -552,6 +565,31 @@ class DjiLiveService:
                     except queue.Full:
                         self.dropped_blocks += 1
             self._update_correlation(block)
+
+    def _track_segment_serial(
+        self,
+        index: int,
+        was_active: bool,
+        now_active: bool,
+        utterance: CompletedUtterance | None,
+    ) -> None:
+        """Number each speech segment so live words and final text match up."""
+        if not was_active and now_active:
+            self.segment_serial[index] = self.segment_serial.get(index, 0) + 1
+            self.partial_frames[index] = 0
+        serial = self.segment_serial.get(index, 0)
+        if utterance is not None:
+            utterance.serial = serial
+            self.pending_serials.add((index, serial))
+            self.partial_frames[index] = 0
+        elif was_active and not now_active:
+            # Too short to count as speech: take the live words away again.
+            self._drop_partial(index, serial)
+
+    def _drop_partial(self, channel: int, serial: int) -> None:
+        partial = self.partials.get(channel)
+        if partial is not None and partial["serial"] == serial:
+            del self.partials[channel]
 
     def _track_segment_energy(
         self,
@@ -617,36 +655,112 @@ class DjiLiveService:
         temporary_root.mkdir(parents=True, exist_ok=True)
         while not self.stop_event.is_set():
             try:
-                utterance = self.inference_queue.get(timeout=0.2)
+                utterance = self.inference_queue.get(timeout=0.05)
             except queue.Empty:
+                # Finished sentences always go first; live words fill the gaps.
+                job = self._next_partial_job()
+                if job is not None:
+                    self._run_partial(temporary_root, *job)
                 continue
-            with self.lock:
-                crosstalk_enabled = self.crosstalk_enabled
-                crosstalk_margin_db = self.crosstalk_margin_db
-            if crosstalk_enabled and is_audio_bleed(
-                utterance.energy, crosstalk_margin_db
-            ):
-                # Neighbour's voice on this mic: the louder channel carries it.
-                with self.lock:
-                    self.crosstalk_dropped_audio += 1
-                continue
-            started = time.perf_counter()
             try:
-                samples_16k = resample_to_16k(utterance.samples, self.sample_rate)
-                pcm16 = float_to_pcm16(samples_16k)
-                with tempfile.TemporaryDirectory(prefix="utterance-", dir=temporary_root) as directory:
-                    wav_path = Path(directory) / "speech.wav"
-                    write_pcm16_wav(wav_path, pcm16)
-                    result = self.engine.transcribe(wav_path)
-                if result.exit_status != "ok":
-                    raise RuntimeError(result.error or "Transcriptie mislukt")
-                raw = result.transcript_raw.strip()
-                text = dutch_cleanup(raw)
-                if text:
-                    self._publish(utterance, text, raw, time.perf_counter() - started)
-            except Exception as exc:
+                self._run_final(temporary_root, utterance)
+            finally:
                 with self.lock:
-                    self.model_error = f"{type(exc).__name__}: {exc}"
+                    self.pending_serials.discard((utterance.channel, utterance.serial))
+                    self._drop_partial(utterance.channel, utterance.serial)
+
+    def _transcribe(self, temporary_root: Path, samples: np.ndarray) -> tuple[str, str]:
+        """Run whichever engine is loaded on a piece of audio; model-agnostic."""
+        samples_16k = resample_to_16k(samples, self.sample_rate)
+        pcm16 = float_to_pcm16(samples_16k)
+        with tempfile.TemporaryDirectory(prefix="utterance-", dir=temporary_root) as directory:
+            wav_path = Path(directory) / "speech.wav"
+            write_pcm16_wav(wav_path, pcm16)
+            result = self.engine.transcribe(wav_path)
+        if result.exit_status != "ok":
+            raise RuntimeError(result.error or "Transcriptie mislukt")
+        raw = result.transcript_raw.strip()
+        return raw, dutch_cleanup(raw)
+
+    def _run_final(self, temporary_root: Path, utterance: CompletedUtterance) -> None:
+        with self.lock:
+            crosstalk_enabled = self.crosstalk_enabled
+            crosstalk_margin_db = self.crosstalk_margin_db
+        if crosstalk_enabled and is_audio_bleed(utterance.energy, crosstalk_margin_db):
+            # Neighbour's voice on this mic: the louder channel carries it.
+            with self.lock:
+                self.crosstalk_dropped_audio += 1
+            return
+        started = time.perf_counter()
+        try:
+            raw, text = self._transcribe(temporary_root, utterance.samples)
+            if text:
+                self._publish(utterance, text, raw, time.perf_counter() - started)
+        except Exception as exc:
+            with self.lock:
+                self.model_error = f"{type(exc).__name__}: {exc}"
+
+    def _next_partial_job(self) -> tuple[int, int, np.ndarray] | None:
+        """Pick the active channel with the most new audio since its last live update."""
+        with self.lock:
+            if not self.live_words:
+                return None
+            crosstalk_enabled = self.crosstalk_enabled
+            crosstalk_margin_db = self.crosstalk_margin_db
+            min_frames = int(self.sample_rate * self.partial_min_seconds)
+            step_frames = int(self.sample_rate * self.partial_step_seconds)
+            best: tuple[int, int] | None = None
+            for index, segmenter in enumerate(self.segmenters):
+                if not segmenter.active:
+                    continue
+                frames = segmenter.active_frames
+                new_frames = frames - self.partial_frames.get(index, 0)
+                if frames < min_frames or new_frames < step_frames:
+                    continue
+                if (
+                    crosstalk_enabled
+                    and index < len(self.energy_trackers)
+                    and is_audio_bleed(
+                        self.energy_trackers[index].snapshot(), crosstalk_margin_db
+                    )
+                ):
+                    continue
+                if best is None or new_frames > best[1]:
+                    best = (index, new_frames)
+            if best is None:
+                return None
+            index = best[0]
+            segmenter = self.segmenters[index]
+            blocks = list(segmenter.active_blocks)
+            if not blocks:
+                return None
+            self.partial_frames[index] = segmenter.active_frames
+            return index, self.segment_serial.get(index, 0), np.concatenate(blocks)
+
+    def _run_partial(
+        self, temporary_root: Path, channel: int, serial: int, samples: np.ndarray
+    ) -> None:
+        try:
+            _raw, text = self._transcribe(temporary_root, samples)
+        except Exception as exc:
+            with self.lock:
+                self.model_error = f"{type(exc).__name__}: {exc}"
+            return
+        with self.lock:
+            still_current = self.segment_serial.get(channel, 0) == serial and (
+                self.segmenters[channel].active
+                or (channel, serial) in self.pending_serials
+            )
+            if not text or not still_current:
+                return
+            speaker = self.speakers[channel]
+            self.partials[channel] = {
+                "channel": channel + 1,
+                "serial": serial,
+                "speaker": speaker["name"],
+                "color": speaker["color"],
+                "text": text,
+            }
 
     def _publish(
         self,
@@ -733,6 +847,10 @@ class DjiLiveService:
                 )
             if "silence_ms" in payload:
                 self.silence_ms = max(200, min(2000, int(payload["silence_ms"])))
+            if "live_words" in payload:
+                self.live_words = bool(payload["live_words"])
+                if not self.live_words:
+                    self.partials.clear()
             if "crosstalk_enabled" in payload:
                 self.crosstalk_enabled = bool(payload["crosstalk_enabled"])
             if "crosstalk_margin_db" in payload:
@@ -759,6 +877,7 @@ class DjiLiveService:
         with self.lock:
             self.messages.clear()
             self.deduplicator.clear()
+            self.partials.clear()
 
     def status(self) -> dict[str, Any]:
         with self.lock:
@@ -825,6 +944,10 @@ class DjiLiveService:
                 "channels": channels,
                 "raw_channels": raw_channels,
                 "messages": list(self.messages),
+                "partials": [
+                    {key: value for key, value in item.items() if key != "serial"}
+                    for _channel, item in sorted(self.partials.items())
+                ],
                 "settings": {
                     "noise_margin_db": self.noise_margin_db,
                     "minimum_voice_dbfs": self.minimum_voice_dbfs,
@@ -832,6 +955,7 @@ class DjiLiveService:
                     "start_hold_ms": 120,
                     "hysteresis_db": 6.0,
                     "crosstalk_enabled": self.crosstalk_enabled,
+                    "live_words": self.live_words,
                     "crosstalk_margin_db": self.crosstalk_margin_db,
                 },
                 "crosstalk": {

@@ -27,6 +27,7 @@ const elements = {
   silenceValue: document.querySelector('#silenceValue'),
   crosstalk: document.querySelector('#crosstalkToggle'),
   crosstalkInfo: document.querySelector('#crosstalkInfo'),
+  liveWords: document.querySelector('#liveWordsToggle'),
 };
 
 let currentStatus = null;
@@ -152,6 +153,7 @@ function renderStatus(status) {
     elements.silence.value = status.settings.silence_ms;
     elements.silenceValue.textContent = `${status.settings.silence_ms} ms`;
     elements.crosstalk.checked = status.settings.crosstalk_enabled;
+    elements.liveWords.checked = status.settings.live_words;
     settingsLoaded = true;
   }
 
@@ -197,6 +199,7 @@ function scheduleSave() {
         noise_margin_db: Number(elements.margin.value),
         silence_ms: Number(elements.silence.value),
         crosstalk_enabled: elements.crosstalk.checked,
+        live_words: elements.liveWords.checked,
       });
     } catch (error) {
       elements.warning.textContent = error.message;
@@ -263,6 +266,7 @@ elements.silence.addEventListener('input', () => {
 });
 
 elements.crosstalk.addEventListener('change', scheduleSave);
+elements.liveWords.addEventListener('change', scheduleSave);
 
 elements.viewOptions.forEach((button) => button.addEventListener('click', () => {
   const view = button.dataset.view;

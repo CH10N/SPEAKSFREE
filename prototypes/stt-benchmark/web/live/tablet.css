@@ -53,6 +53,8 @@ body {
 
 .speaker-pill {
   --c: #2563eb;
+  font-family: inherit;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -82,6 +84,9 @@ body {
   background: #ffffff;
   animation: pulse 900ms ease-in-out infinite;
 }
+
+.speaker-pill.unfollowed { opacity: 0.55; border-style: dashed; }
+.speaker-pill.followed::after { content: "✓"; margin-left: 4px; }
 
 @keyframes pulse {
   50% { transform: scale(0.55); }
@@ -174,9 +179,49 @@ body {
   font-weight: 500;
 }
 
+.turn.aside {
+  opacity: 0.6;
+  border-left-width: 10px;
+  padding: 6px 18px 8px;
+}
+
+.turn.aside .who { font-size: calc(var(--size) * 0.36); }
+.turn.aside .line,
+.turn.aside:not(.latest) .line { font-size: calc(var(--size) * 0.45); font-weight: 500; }
+
+/* Live words: grey and italic until the speaker pauses. */
+.turn .line.live { color: var(--muted); font-style: italic; }
+.turn .typing { animation: blink 1s steps(2, start) infinite; }
+
+@keyframes blink { to { visibility: hidden; } }
+
+/* Join-in cue: someone who was quiet starts talking. */
+.cue {
+  --c: #2563eb;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  width: 100%;
+  border: 0;
+  padding: 18px 20px;
+  background: var(--c);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: calc(var(--size) * 0.8);
+  cursor: pointer;
+}
+
+.cue .dot { width: 0.6em; height: 0.6em; border-radius: 50%; background: #ffffff; }
+.cue small { font-size: 0.45em; opacity: 0.9; margin-left: 12px; }
+.cue.flash { animation: cue-flash 0.6s ease-in-out 3; }
+
+@keyframes cue-flash { 50% { filter: brightness(1.35); transform: scale(1.01); } }
+
 .hidden { display: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
   .conversation { scroll-behavior: auto; }
-  .speaker-pill.talking .dot { animation: none; }
+  .speaker-pill.talking .dot, .cue.flash, .turn .typing { animation: none; }
 }

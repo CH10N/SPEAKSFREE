@@ -11,7 +11,7 @@
   </head>
   <body>
     <header class="bar">
-      <div id="speakers" class="speakers" aria-label="Wie praat er"></div>
+      <div id="speakers" class="speakers" aria-label="Wie praat er; tik om te volgen"></div>
       <div class="tools" aria-label="Weergave">
         <button id="smaller" type="button" aria-label="Kleinere letters">A−</button>
         <button id="bigger" type="button" aria-label="Grotere letters">A+</button>
@@ -19,6 +19,8 @@
         <button id="full" type="button" aria-label="Volledig scherm">⛶</button>
       </div>
     </header>
+
+    <button id="cue" class="cue hidden" type="button" aria-live="assertive"></button>
 
     <div id="offline" class="offline hidden" role="alert">Geen verbinding met de laptop. Even geduld…</div>
 
