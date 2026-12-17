@@ -2,13 +2,16 @@
 # Start de app met het snelle GPU-model, maakt het leesscherm bereikbaar voor de
 # tablet en opent op de laptop een startscherm met het tablet-adres en een
 # QR-code. De namen van de vorige keer worden onthouden.
+# Met kerstrand: oma-ondertitels.ps1 -Kerst
 # Testen zonder DJI: oma-ondertitels.ps1 -Demo  (of -DemoMic voor de pc-microfoon)
 [CmdletBinding()]
 param(
     [switch]$Demo,
     [switch]$DemoMic,
     [string]$MicDevice,
-    [string]$Names
+    [string]$Names,
+    # Rustige kerstrand op de tablet.
+    [switch]$Kerst
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,6 +30,7 @@ if ($Demo) { $Arguments.Demo = $true }
 if ($DemoMic) { $Arguments.DemoMic = $true }
 if ($MicDevice) { $Arguments.MicDevice = $MicDevice }
 if ($Names) { $Arguments.Names = $Names }
+if ($Kerst) { $Arguments.Kerst = $true }
 
 try {
     & (Join-Path $PSScriptRoot "run-dji-live.ps1") @Arguments

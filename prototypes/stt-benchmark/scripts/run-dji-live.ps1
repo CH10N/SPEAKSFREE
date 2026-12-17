@@ -5,6 +5,8 @@ param(
     [switch]$NoBrowser,
     # Open op de laptop het startscherm met het tablet-adres en een QR-code.
     [switch]$StartPage,
+    # Kerstrand op de tablet (via de QR-code op het startscherm).
+    [switch]$Kerst,
     # Ook via wifi bereikbaar, zodat de tablet http://<laptop>:8765/tablet kan openen.
     [switch]$Tablet,
     # Whisper-model; large-v3-turbo draait snel genoeg op een NVIDIA-GPU.
@@ -38,6 +40,7 @@ $Arguments = @("-m", "src.live_app", "--port", "$Port")
 if ($Device) { $Arguments += @("--device", $Device) }
 if ($NoBrowser) { $Arguments += "--no-browser" }
 if ($StartPage) { $Arguments += "--start-page" }
+if ($Kerst) { $Arguments += "--kerst" }
 if ($Tablet) { $Arguments += "--tablet" }
 if ($Engine) { $Arguments += @("--engine", $Engine) }
 if ($Demo) {

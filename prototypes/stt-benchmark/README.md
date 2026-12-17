@@ -148,6 +148,11 @@ tablet-adres groot en een QR-code (lokaal gemaakt met `segno`, zonder
 internetdienst). De namen van de vorige keer worden onthouden. Testen zonder
 DJI: `.\scripts\oma-ondertitels.ps1 -Demo` of `-DemoMic`.
 
+Kerst: `.\scripts\maak-snelkoppeling.ps1 -Kerst` maakt een tweede snelkoppeling
+"Oma ondertitels (kerst)". Dan zet de QR-code een rustige dennenrand bovenaan
+en een klein stilstaand sterretje aan. Er staat niets achter de tekst en er
+beweegt niets. Aan of uit zetten kan ook in de verborgen instellingen.
+
 Het leesscherm staat standaard in Oma-modus: alleen de laatste paar zinnen,
 heel groot, met per spreker een grote naam in de eigen kleur en een dikke
 kleurbalk. Er staan geen knoppen in beeld en er beweegt niets behalve een

@@ -1299,6 +1299,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument(
+        "--kerst",
+        action="store_true",
+        help="De QR-code op het startscherm zet de kerstrand op de tablet aan",
+    )
+    parser.add_argument(
         "--start-page",
         action="store_true",
         help="Open op de laptop het startscherm met het tablet-adres en een QR-code",
@@ -1527,7 +1532,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.host == "0.0.0.0":
         address = lan_address()
         if address:
-            LiveRequestHandler.tablet_url = f"http://{address}:{args.port}/tablet"
+            LiveRequestHandler.tablet_url = f"http://{address}:{args.port}/tablet" + (
+                "?kerst=1" if args.kerst else ""
+            )
             print(f"Tablet (zelfde wifi): {LiveRequestHandler.tablet_url}")
         else:
             print(f"Tablet: http://<ip-van-deze-laptop>:{args.port}/tablet")

@@ -20,3 +20,8 @@ def test_qr_svg_is_svg():
 
 def test_start_page_flag():
     assert build_parser().parse_args(["--start-page"]).start_page is True
+
+
+def test_kerst_flag():
+    assert build_parser().parse_args(["--kerst"]).kerst is True
+

@@ -221,6 +221,28 @@ body {
 
 .hidden { display: none !important; }
 
+/* Kerst (instelling, standaard uit): alleen een dennenrand bovenaan en een
+   klein stilstaand sterretje. Niets achter de tekst, niets beweegt. */
+:root[data-kerst="on"] { --bg: #f3efe4; }
+:root[data-kerst="on"][data-theme="dark"] { --bg: #10140f; }
+:root[data-kerst="on"] body::before {
+  content: "";
+  flex: none;
+  height: 40px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='40' viewBox='0 0 140 40'%3E %3Crect width='140' height='34' fill='%231d4a33'/%3E %3Crect y='34' width='140' height='3' fill='%23c9a227'/%3E %3Cg stroke='%232f6e4a' stroke-width='3' stroke-linecap='round'%3E %3Cpath d='M0 17 L14 6 M10 17 L24 6 M20 17 L34 6 M0 17 L14 28 M10 17 L24 28 M20 17 L34 28'/%3E %3Cpath d='M70 17 L84 6 M80 17 L94 6 M90 17 L104 6 M70 17 L84 28 M80 17 L94 28 M90 17 L104 28'/%3E %3C/g%3E %3Cg stroke='%233c8a5d' stroke-width='2' stroke-linecap='round'%3E %3Cpath d='M36 17 L48 9 M44 17 L56 9 M36 17 L48 25 M44 17 L56 25 M106 17 L118 9 M114 17 L126 9 M106 17 L118 25 M114 17 L126 25'/%3E %3C/g%3E %3Cpath d='M52 17 C56 9 62 11 64 6 C64 12 70 13 66 17 C70 21 64 22 64 28 C62 23 56 25 52 17 Z' fill='%232c7a4b'/%3E %3Ccircle cx='60' cy='15' r='3.2' fill='%23b3202a'/%3E %3Ccircle cx='64.5' cy='19' r='3.2' fill='%23c9262f'/%3E %3Ccircle cx='59' cy='20.5' r='3' fill='%23a51d26'/%3E %3C/svg%3E") repeat-x left top;
+}
+:root[data-kerst="on"] body::after {
+  content: "";
+  position: fixed;
+  top: 4px;
+  left: 18px;
+  width: 52px;
+  height: 52px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'%3E %3Cpolygon points='24,3 29.6,17.8 45.4,18.4 33,28.2 37.3,43.6 24,34.8 10.7,43.6 15,28.2 2.6,18.4 18.4,17.8' fill='%23d9b13b' stroke='%239c7a16' stroke-width='2' stroke-linejoin='round'/%3E %3C/svg%3E") no-repeat center / contain;
+  pointer-events: none;
+  z-index: 4;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .turn.fade-in, .cue { animation: none; }
 }

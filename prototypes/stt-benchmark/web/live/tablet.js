@@ -30,6 +30,7 @@ const el = {
   sizeLabel: document.querySelector('#sizeLabel'),
   theme: document.querySelector('#theme'),
   full: document.querySelector('#full'),
+  kerst: document.querySelector('#kerst'),
   close: document.querySelector('#close'),
   screenHint: document.querySelector('#screenHint'),
 };
@@ -38,6 +39,10 @@ const el = {
 let sizeIndex = Number(localStorage.getItem('oma.size') ?? DEFAULT_SIZE);
 if (!(sizeIndex >= 0 && sizeIndex < SIZES.length)) sizeIndex = DEFAULT_SIZE;
 let theme = localStorage.getItem('tablet.theme') || 'light';
+// Kerst look: off unless chosen in the settings or started with ?kerst=1.
+const kerstParam = new URLSearchParams(window.location.search).get('kerst');
+if (kerstParam !== null) localStorage.setItem('tablet.kerst', kerstParam === '0' ? 'off' : 'on');
+let kerst = localStorage.getItem('tablet.kerst') === 'on';
 let following = new Set(JSON.parse(localStorage.getItem('tablet.following') || '[]'));
 let lastStatus = null;
 let lastConversationKey = '';
@@ -50,6 +55,9 @@ let cueTimer = null;
 function applyView() {
   document.documentElement.style.setProperty('--size', `${SIZES[sizeIndex]}px`);
   document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.kerst = kerst ? 'on' : 'off';
+  el.kerst.textContent = kerst ? 'Kerst: aan' : 'Kerst: uit';
+  localStorage.setItem('tablet.kerst', kerst ? 'on' : 'off');
   el.theme.textContent = theme === 'dark' ? 'Licht' : 'Donker';
   el.sizeLabel.textContent = `Letters ${sizeIndex + 1} / ${SIZES.length}`;
   localStorage.setItem('oma.size', String(sizeIndex));
@@ -307,6 +315,7 @@ function changeSize(step) {
 
 el.smaller.addEventListener('click', () => changeSize(-1));
 el.bigger.addEventListener('click', () => changeSize(1));
+el.kerst.addEventListener('click', () => { kerst = !kerst; applyView(); });
 el.theme.addEventListener('click', () => { theme = theme === 'dark' ? 'light' : 'dark'; applyView(); });
 el.full.addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen();
