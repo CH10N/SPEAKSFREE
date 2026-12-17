@@ -97,7 +97,13 @@ def _free_port() -> int:
 
 
 class WhisperServerEngine(WhisperCppEngine):
-    def __init__(self, name: str, config: dict[str, Any], start_timeout: float = 120.0) -> None:
+    def __init__(
+        self,
+        name: str,
+        config: dict[str, Any],
+        start_timeout: float = 120.0,
+        beam_size: int = 5,
+    ) -> None:
         super().__init__(name, config)
         self.server_path = server_binary_for(config)
         if not self.server_path.is_file():
@@ -113,9 +119,12 @@ class WhisperServerEngine(WhisperCppEngine):
             "--port", str(self.port),
             "-l", "nl",
             "-t", str(min(self.threads, 8)),
-            "-bs", "5",
-            "-bo", "5",
         ]
+        # Beam 5 for the final sentence (same as the CLI); greedy for fast live words.
+        if beam_size > 1:
+            command += ["-bs", str(beam_size), "-bo", str(beam_size)]
+        else:
+            command += ["-bs", "-1", "-bo", "1"]
         if self.vad_model_path is not None:
             command.extend([
                 "--vad",
@@ -131,7 +140,8 @@ class WhisperServerEngine(WhisperCppEngine):
         # whisper.cpp only translates with -tr. Deliberately never add it.
         log_dir = project_path("results/tmp")
         log_dir.mkdir(parents=True, exist_ok=True)
-        self.log = open(log_dir / "whisper-server.log", "w", encoding="utf-8", errors="replace")
+        self.log_path = log_dir / f"whisper-server-{name}.log"
+        self.log = open(self.log_path, "w", encoding="utf-8", errors="replace")
         started = time.perf_counter()
         self.process = subprocess.Popen(
             command,
@@ -147,7 +157,7 @@ class WhisperServerEngine(WhisperCppEngine):
             if self.process.poll() is not None:
                 raise RuntimeError(
                     f"whisper-server stopte bij het laden (code {self.process.returncode}); "
-                    f"zie {log_dir / 'whisper-server.log'}"
+                    f"zie {self.log_path}"
                 )
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=1).close()

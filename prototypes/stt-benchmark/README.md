@@ -80,6 +80,14 @@ De app houdt het model nu geladen tussen zinnen via `whisper-server` (alleen op
 Ontbreekt `whisper-server.exe` naast `whisper-cli.exe`, dan valt de app terug op de
 oude werkwijze; die is ook te forceren met `python -m src.live_app --cold-model`.
 
+**Snellere live woorden.** Naast een groot Whisper-model start de app automatisch
+Whisper Small (ook geladen, greedy decoding) alleen voor de grijze live woorden, op een
+eigen thread. Turbo blijft de definitieve zwarte zin maken. Gemeten op een RTX 4070
+met twee sprekers die tegelijk praten: de eerste grijze tekst na 0,45 s (eerst 0,62 s),
+daarna elke 0,46 s bijgewerkt (eerst 0,81 s). De zwarte zin blijft even snel (0,47 s na
+de pauze), de GPU is gemiddeld 39% bezig en gebruikt ongeveer 0,5 GB extra geheugen.
+Uitzetten kan met `python -m src.live_app --live-words-engine none`.
+
 ### Demo zonder DJI
 
 Zonder ontvanger kun je het scherm toch testen:

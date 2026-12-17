@@ -301,6 +301,7 @@ class DjiLiveService:
         auto_start: bool = True,
         demo: dict[str, Any] | None = None,
         warm_model: bool = True,
+        partial_engine_name: str | None = None,
     ) -> None:
         try:
             import sounddevice as sd
@@ -362,6 +363,8 @@ class DjiLiveService:
         self.live_words = True
         self.partial_min_seconds = 0.8
         self.partial_step_seconds = 0.7
+        self.partial_engine = None
+        self.partial_engine_name: str | None = None
         self.partials: dict[int, dict[str, Any]] = {}
         self.partial_frames: dict[int, int] = {}
         self.segment_serial: dict[int, int] = {}
@@ -395,6 +398,18 @@ class DjiLiveService:
         if engine_name not in config["engines"]:
             raise ValueError(f"Onbekend model: {engine_name}")
         self.engine = self._create_engine(engine_name, config, warm_model)
+        if partial_engine_name and partial_engine_name != engine_name:
+            # A small, fast model only for the grey live words, on its own thread,
+            # so live words never wait for a finished sentence (and vice versa).
+            # The big model still writes the final black sentence.
+            from .engines.whisper_server_engine import WhisperServerEngine
+
+            self.partial_engine = WhisperServerEngine(
+                partial_engine_name, config["engines"][partial_engine_name], beam_size=1
+            )
+            self.partial_engine_name = partial_engine_name
+            self.partial_min_seconds = 0.5
+            self.partial_step_seconds = 0.35
         self.model_status = "gereed"
 
         self.audio_thread = threading.Thread(
@@ -405,6 +420,11 @@ class DjiLiveService:
         )
         self.audio_thread.start()
         self.inference_thread.start()
+        if self.partial_engine is not None:
+            self.partial_thread = threading.Thread(
+                target=self._partial_loop, name="dji-live-words", daemon=True
+            )
+            self.partial_thread.start()
         if auto_start:
             self.start_capture()
 
@@ -505,6 +525,7 @@ class DjiLiveService:
                         use_mic=bool(self.demo.get("mic")),
                         sample_rate=self.sample_rate,
                         mic_device=self.demo.get("mic_index"),
+                        overlap=bool(self.demo.get("overlap")),
                     )
                 else:
                     capture = RawWasapiCapture(
@@ -608,9 +629,10 @@ class DjiLiveService:
     def shutdown(self) -> None:
         self.stop_capture()
         self.stop_event.set()
-        close = getattr(self.engine, "close", None)
-        if close is not None:
-            close()
+        for engine in (self.engine, self.partial_engine):
+            close = getattr(engine, "close", None)
+            if close is not None:
+                close()
 
     def _audio_loop(self) -> None:
         while not self.stop_event.is_set():
@@ -754,10 +776,12 @@ class DjiLiveService:
             try:
                 utterance = self.inference_queue.get(timeout=0.05)
             except queue.Empty:
-                # Finished sentences always go first; live words fill the gaps.
-                job = self._next_partial_job()
-                if job is not None:
-                    self._run_partial(temporary_root, *job)
+                # Finished sentences always go first; live words fill the gaps,
+                # unless a separate live-words model runs on its own thread.
+                if self.partial_engine is None:
+                    job = self._next_partial_job()
+                    if job is not None:
+                        self._run_partial(temporary_root, *job)
                 continue
             try:
                 self._run_final(temporary_root, utterance)
@@ -766,14 +790,26 @@ class DjiLiveService:
                     self.pending_serials.discard((utterance.channel, utterance.serial))
                     self._drop_partial(utterance.channel, utterance.serial)
 
-    def _transcribe(self, temporary_root: Path, samples: np.ndarray) -> tuple[str, str]:
+    def _partial_loop(self) -> None:
+        temporary_root = project_path("results/tmp/live")
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        while not self.stop_event.is_set():
+            job = self._next_partial_job()
+            if job is None:
+                time.sleep(0.03)
+                continue
+            self._run_partial(temporary_root, *job, engine=self.partial_engine)
+
+    def _transcribe(
+        self, temporary_root: Path, samples: np.ndarray, engine=None
+    ) -> tuple[str, str]:
         """Run whichever engine is loaded on a piece of audio; model-agnostic."""
         samples_16k = resample_to_16k(samples, self.sample_rate)
         pcm16 = float_to_pcm16(samples_16k)
         with tempfile.TemporaryDirectory(prefix="utterance-", dir=temporary_root) as directory:
             wav_path = Path(directory) / "speech.wav"
             write_pcm16_wav(wav_path, pcm16)
-            result = self.engine.transcribe(wav_path)
+            result = (engine or self.engine).transcribe(wav_path)
         if result.exit_status != "ok":
             raise RuntimeError(result.error or "Transcriptie mislukt")
         raw = result.transcript_raw.strip()
@@ -835,10 +871,18 @@ class DjiLiveService:
             return index, self.segment_serial.get(index, 0), np.concatenate(blocks)
 
     def _run_partial(
-        self, temporary_root: Path, channel: int, serial: int, samples: np.ndarray
+        self,
+        temporary_root: Path,
+        channel: int,
+        serial: int,
+        samples: np.ndarray,
+        engine=None,
     ) -> None:
         try:
-            _raw, text = self._transcribe(temporary_root, samples)
+            if engine is None:
+                _raw, text = self._transcribe(temporary_root, samples)
+            else:
+                _raw, text = self._transcribe(temporary_root, samples, engine)
         except Exception as exc:
             with self.lock:
                 self.model_error = f"{type(exc).__name__}: {exc}"
@@ -1186,6 +1230,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Welke pc-microfoon bij --demo-mic (deel van de naam, bv. HyperX). Standaard: de Windows-standaardmicrofoon",
     )
     parser.add_argument(
+        "--demo-overlap",
+        action="store_true",
+        help="Test: bij --demo praten beide sprekers tegelijk",
+    )
+    parser.add_argument(
+        "--live-words-engine",
+        default="auto",
+        help=(
+            "Klein model alleen voor de grijze live woorden (auto: whisper-small-q5 "
+            "naast een groot Whisper-model; none: hetzelfde model als de zinnen)"
+        ),
+    )
+    parser.add_argument(
         "--cold-model",
         action="store_true",
         help="Laad Whisper per zin opnieuw (oude, tragere werkwijze)",
@@ -1216,6 +1273,27 @@ def diagnose(device: str | None) -> int:
     return 0 if matches else 2
 
 
+def resolve_live_words_engine(choice: str, engine: str, warm_model: bool) -> str | None:
+    """Pick the model for the grey live words, or None to reuse the main model."""
+    if not choice or choice.lower() == "none":
+        return None
+    config = load_json("config/models.json")
+    if choice.lower() == "auto":
+        entry = config["engines"].get(engine, {})
+        if not warm_model or entry.get("kind") != "whisper.cpp" or "large" not in engine:
+            return None
+        choice = "whisper-small-q5"
+    entry = config["engines"].get(choice)
+    if entry is None or entry.get("kind") != "whisper.cpp":
+        raise ValueError(f"Live woorden kunnen alleen met een Whisper-model: {choice}")
+    from .engines.whisper_server_engine import server_binary_for
+
+    if not server_binary_for(entry).is_file() or not project_path(entry["model_path"]).is_file():
+        print(f"{choice} of whisper-server ontbreekt; live woorden gebruiken het hoofdmodel.")
+        return None
+    return choice
+
+
 def lan_address() -> str | None:
     """Best guess of this computer's wifi address; sends no traffic."""
     try:
@@ -1235,9 +1313,21 @@ def main(argv: list[str] | None = None) -> int:
         return diagnose(args.device)
     demo = None
     if args.demo or args.demo_mic:
-        demo = {"folder": args.demo, "mic": args.demo_mic, "mic_device": args.demo_mic_device}
+        demo = {
+            "folder": args.demo,
+            "mic": args.demo_mic,
+            "mic_device": args.demo_mic_device,
+            "overlap": args.demo_overlap,
+        }
+    partial_engine = resolve_live_words_engine(
+        args.live_words_engine, args.engine, warm_model=not args.cold_model
+    )
     service = DjiLiveService(
-        args.device, args.engine, demo=demo, warm_model=not args.cold_model
+        args.device,
+        args.engine,
+        demo=demo,
+        warm_model=not args.cold_model,
+        partial_engine_name=partial_engine,
     )
     LiveRequestHandler.service = service
     server = ThreadingHTTPServer((args.host, args.port), LiveRequestHandler)
@@ -1246,6 +1336,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Invoer: {service.device_info['name']} via {service.host_api}")
     print(f"Kanalen: {service.channels}; samplefrequentie: {service.sample_rate} Hz")
     print(f"Model: {args.engine}")
+    if service.partial_engine_name:
+        print(f"Live woorden: {service.partial_engine_name}")
     print(f"Prototype: {url}")
     if args.host == "0.0.0.0":
         address = lan_address()

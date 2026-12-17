@@ -97,6 +97,7 @@ class DemoCapture:
         sample_rate: int = 48_000,
         block_ms: int = 50,
         mic_device: int | None = None,
+        overlap: bool = False,
     ) -> None:
         self.mic_device = mic_device
         if clips_folder is None and not use_mic:
@@ -106,11 +107,17 @@ class DemoCapture:
         self.use_mic = use_mic
         self.sample_rate = sample_rate
         self.block_frames = max(1, int(sample_rate * block_ms / 1000))
+        clips = load_demo_clips(clips_folder, sample_rate) if clips_folder is not None else None
         self.player = (
-            _ClipPlayer(load_demo_clips(clips_folder, sample_rate), sample_rate, alternate=not use_mic)
-            if clips_folder is not None
+            _ClipPlayer(clips, sample_rate, alternate=not use_mic)
+            if clips is not None
             else None
         )
+        # Test mode: both speakers talk at the same time, each with its own sentences.
+        self.overlap_player = None
+        if overlap and clips is not None and not use_mic:
+            self.player = _ClipPlayer(clips[0::2], sample_rate, alternate=False)
+            self.overlap_player = _ClipPlayer(clips[1::2], sample_rate, alternate=False)
         self.metadata = RawStreamMetadata(channels=2, sample_rate=sample_rate)
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
@@ -123,6 +130,8 @@ class DemoCapture:
             if self.player is not None
             else np.zeros((frames, 2), dtype=np.float32)
         )
+        if self.overlap_player is not None:
+            block[:, 0] = self.overlap_player.read(frames)[:, 1]
         block = block + self.rng.normal(0.0, NOISE_FLOOR, block.shape).astype(np.float32)
         if mic is not None:
             block[:, 0] = mic[:frames]
