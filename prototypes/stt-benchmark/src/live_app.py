@@ -1186,6 +1186,7 @@ class DjiLiveService:
 
 class LiveRequestHandler(BaseHTTPRequestHandler):
     service: DjiLiveService
+    tablet_url: str | None = None
 
     def log_message(self, format: str, *args) -> None:
         return
@@ -1222,6 +1223,12 @@ class LiveRequestHandler(BaseHTTPRequestHandler):
         if path == "/" and not self._from_this_computer():
             # The tablet only gets the read-only reading screen.
             path = "/tablet"
+        if path in ("/start", "/start/"):
+            if not self._from_this_computer():
+                path = "/tablet"
+            else:
+                self._send_html(start_page_html(self.tablet_url))
+                return
         selected = static_files.get(path)
         if selected is None:
             self.send_error(HTTPStatus.NOT_FOUND)
@@ -1232,6 +1239,15 @@ class LiveRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_html(self, html: str) -> None:
+        body = html.encode("utf-8")
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -1282,6 +1298,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument(
+        "--start-page",
+        action="store_true",
+        help="Open op de laptop het startscherm met het tablet-adres en een QR-code",
+    )
     parser.add_argument("--diagnose", action="store_true", help="Toon DJI-invoer en stop")
     parser.add_argument(
         "--demo",
@@ -1399,6 +1420,58 @@ def resolve_live_words_engine(choice: str, engine: str, warm_model: bool) -> str
     return choice
 
 
+def qr_svg(text: str) -> str:
+    """QR code as inline SVG, made on this computer (no web service)."""
+    try:
+        import segno
+    except ImportError:
+        return ""
+    import io
+
+    buffer = io.BytesIO()
+    segno.make(text, error="m").save(buffer, kind="svg", scale=12, border=2, xmldecl=False, svgns=True)
+    return buffer.getvalue().decode("utf-8")
+
+
+def start_page_html(tablet_url: str | None) -> str:
+    """Laptop start screen: the tablet address, big, with a QR code to scan."""
+    from html import escape
+
+    if tablet_url:
+        address = escape(tablet_url)
+        qr = qr_svg(tablet_url)
+        body = (
+            f'<div class="qr">{qr}</div>' if qr else ""
+        ) + (
+            '<div class="text"><h1>Oma ondertitels staat aan</h1>'
+            '<p>Scan de code met de tablet, of typ in de browser van de tablet:</p>'
+            f'<p class="url">{address}</p>'
+            '<p class="small">Tablet en laptop moeten op hetzelfde wifi zitten. '
+            'Op de tablet: tik één keer op het scherm voor volledig scherm. '
+            'Instellingen: houd de rechterbovenhoek 2 tellen ingedrukt.</p>'
+            '<p class="small"><a href="/">Naar de bediening op deze laptop</a></p></div>'
+        )
+    else:
+        body = (
+            '<div class="text"><h1>Oma ondertitels staat aan</h1>'
+            '<p>Het wifi-adres van deze laptop is niet gevonden. Staat de wifi aan?</p>'
+            '<p class="small"><a href="/">Naar de bediening</a></p></div>'
+        )
+    return f"""<!doctype html>
+<html lang="nl"><head><meta charset="utf-8"><title>Oma ondertitels</title>
+<style>
+body {{ margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+  gap: 56px; flex-wrap: wrap; background: #f4efe6; color: #111; font-family: "Segoe UI", Arial, sans-serif; padding: 32px; box-sizing: border-box; }}
+.qr svg {{ width: min(46vh, 460px); height: auto; background: #fff; border-radius: 18px; padding: 8px; }}
+.text {{ max-width: 760px; }}
+h1 {{ font-size: 54px; margin: 0 0 18px; }}
+p {{ font-size: 28px; margin: 0 0 14px; }}
+.url {{ font-size: 64px; font-weight: 800; letter-spacing: 0.01em; word-break: break-all; }}
+.small {{ font-size: 22px; color: #5b5750; }}
+a {{ color: #1d4ed8; }}
+</style></head><body>{body}</body></html>"""
+
+
 def lan_address() -> str | None:
     """Best guess of this computer's wifi address; sends no traffic."""
     try:
@@ -1438,6 +1511,7 @@ def main(argv: list[str] | None = None) -> int:
         speaker_names=[name for name in (args.names or "").split(",")] if args.names else None,
     )
     LiveRequestHandler.service = service
+    LiveRequestHandler.tablet_url = None
     server = ThreadingHTTPServer((args.host, args.port), LiveRequestHandler)
     local_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
     url = f"http://{local_host}:{args.port}"
@@ -1453,7 +1527,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.host == "0.0.0.0":
         address = lan_address()
         if address:
-            print(f"Tablet (zelfde wifi): http://{address}:{args.port}/tablet")
+            LiveRequestHandler.tablet_url = f"http://{address}:{args.port}/tablet"
+            print(f"Tablet (zelfde wifi): {LiveRequestHandler.tablet_url}")
         else:
             print(f"Tablet: http://<ip-van-deze-laptop>:{args.port}/tablet")
     print("Stoppen: Ctrl+C")
@@ -1465,7 +1540,8 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, stop_server)
     if not args.no_browser:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        opening = f"{url}/start" if args.start_page else url
+        threading.Timer(0.6, lambda: webbrowser.open(opening)).start()
     try:
         server.serve_forever(poll_interval=0.2)
     finally:

@@ -1,20 +1,20 @@
-/* Leesscherm voor de tablet: zo groot mogelijk, één kleur per spreker. */
+/* Leesscherm voor de tablet, "Oma-modus": alleen de laatste zinnen, heel
+   groot, rustige achtergrond, geen knoppen in beeld en geen bewegingen behalve
+   een zachte fade-in van nieuwe tekst. */
 :root {
-  --size: 52px;
-  --bg: #fbfaf7;
+  --size: 64px;
+  --bg: #f4efe6;
   --ink: #111111;
-  --muted: #5b5b5b;
-  --card: #ffffff;
-  --bar: #efece6;
+  --muted: #6b6760;
+  --card: #fffdf9;
   color-scheme: light;
 }
 
 :root[data-theme="dark"] {
-  --bg: #0d0d0f;
-  --ink: #f7f7f2;
-  --muted: #b5b5b0;
-  --card: #18181b;
-  --bar: #1f1f23;
+  --bg: #121212;
+  --ink: #f6f5f0;
+  --muted: #a8a69f;
+  --card: #1c1c1c;
   color-scheme: dark;
 }
 
@@ -27,6 +27,9 @@ html, body {
   color: var(--ink);
   font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   -webkit-text-size-adjust: 100%;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 body {
@@ -35,202 +38,191 @@ body {
   overflow: hidden;
 }
 
-.bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left));
-  background: var(--bar);
-  flex: none;
-}
-
-.speakers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.speaker-pill {
-  --c: #2563eb;
-  font-family: inherit;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 18px;
-  border-radius: 999px;
-  border: 4px solid var(--c);
-  font-size: 26px;
-  font-weight: 700;
-  color: var(--ink);
-  background: var(--card);
-  transition: background 120ms ease, color 120ms ease;
-}
-
-.speaker-pill .dot {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--c);
-}
-
-.speaker-pill.talking {
-  background: var(--c);
-  color: #ffffff;
-}
-
-.speaker-pill.talking .dot {
-  background: #ffffff;
-  animation: pulse 900ms ease-in-out infinite;
-}
-
-.speaker-pill.unfollowed { opacity: 0.55; border-style: dashed; }
-.speaker-pill.followed::after { content: "✓"; margin-left: 4px; }
-
-@keyframes pulse {
-  50% { transform: scale(0.55); }
-}
-
-.tools {
-  display: flex;
-  gap: 8px;
-}
-
-.tools button {
-  min-width: 64px;
-  min-height: 56px;
-  border: 0;
-  border-radius: 14px;
-  background: var(--card);
-  color: var(--ink);
-  font-size: 24px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
 .offline {
   flex: none;
   padding: 14px 20px;
-  background: #b91c1c;
+  background: #8a2b1d;
   color: #ffffff;
-  font-size: 28px;
+  font-size: 30px;
   font-weight: 700;
   text-align: center;
 }
 
 .conversation {
   flex: 1;
-  overflow-y: auto;
-  padding: 20px max(20px, env(safe-area-inset-right)) 28px max(20px, env(safe-area-inset-left));
+  overflow: hidden;
+  padding: 24px max(28px, env(safe-area-inset-right)) 32px max(28px, env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  scroll-behavior: smooth;
+  justify-content: flex-end;
+  gap: 22px;
 }
-
-.conversation > .turn:first-of-type { margin-top: auto; }
 
 .empty {
   margin: auto;
-  font-size: calc(var(--size) * 0.7);
+  font-size: calc(var(--size) * 0.6);
   color: var(--muted);
   text-align: center;
 }
 
+/* One turn = one speaker: big name in their colour, a thick colour bar. */
 .turn {
   --c: #2563eb;
-  border-left: 18px solid var(--c);
-  border-radius: 14px;
+  flex: none;
+  border-left: 22px solid var(--c);
+  border-radius: 16px;
   background: var(--card);
-  padding: 12px 24px 16px;
-  opacity: 0.7;
-  transition: opacity 200ms ease;
+  padding: 12px 28px 18px;
+  opacity: 0.6;
+  transition: opacity 400ms ease;
 }
 
-.turn.recent { opacity: 0.85; }
+.turn.fade-in { animation: fade-in 500ms ease-out; }
 
-.turn.latest {
-  opacity: 1;
-  background: var(--card);
-  background: color-mix(in srgb, var(--c) 12%, var(--card));
-  box-shadow: 0 2px 14px rgb(0 0 0 / 0.08);
-}
+@keyframes fade-in { from { opacity: 0; } }
+
+.turn.latest { opacity: 1; box-shadow: 0 2px 18px rgb(0 0 0 / 0.07); }
+.turn.recent { opacity: 0.8; }
 
 .turn .who {
   display: block;
-  font-size: calc(var(--size) * 0.5);
+  font-size: calc(var(--size) * 0.62);
+  line-height: 1.1;
   font-weight: 800;
   color: var(--c);
-  color: color-mix(in srgb, var(--c) 80%, var(--ink));
-  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--c) 78%, var(--ink));
 }
 
 .turn .line {
-  margin: 4px 0 0;
-  font-size: var(--size);
-  line-height: 1.22;
-  font-weight: 600;
+  margin: 6px 0 0;
+  font-size: calc(var(--size) * 0.72);
+  line-height: 1.25;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
-.turn:not(.latest) .line {
-  font-size: calc(var(--size) * 0.78);
-  font-weight: 500;
-}
+.turn.latest .line { font-size: var(--size); font-weight: 600; }
 
-.turn.aside {
-  opacity: 0.6;
-  border-left-width: 10px;
-  padding: 6px 18px 8px;
-}
-
+/* Someone she does not follow: small, out of the way. */
+.turn.aside { opacity: 0.55; border-left-width: 10px; padding: 6px 20px 10px; }
 .turn.aside .who { font-size: calc(var(--size) * 0.36); }
-.turn.aside .line,
-.turn.aside:not(.latest) .line { font-size: calc(var(--size) * 0.45); font-weight: 500; }
+.turn.aside .line { font-size: calc(var(--size) * 0.42); font-weight: 500; }
 
-/* Live words: grey and italic until the speaker pauses. */
-.turn .line.live { color: var(--muted); font-style: italic; }
-/* Locked live words look like final text, so the line does not change look
-   when the sentence is done; only the unconfirmed tail stays grey. */
-.turn .line.live .stable { color: var(--ink, inherit); font-style: normal; }
-.turn .line.live .tail { color: var(--muted); font-style: italic; opacity: 0.8; }
-.turn .typing { animation: blink 1s steps(2, start) infinite; }
+/* Live words: locked words look final; only the last few stay grey. */
+.turn .line.live .tail { color: var(--muted); font-style: italic; }
+.turn .line .dots { color: var(--muted); }
 
-@keyframes blink { to { visibility: hidden; } }
-
-/* Join-in cue: someone who was quiet starts talking. */
+/* Join-in banner: calm, no flashing. */
 .cue {
   --c: #2563eb;
   flex: none;
+  padding: 14px 24px;
+  border-bottom: 10px solid var(--c);
+  background: var(--card);
+  color: var(--ink);
+  font-size: calc(var(--size) * 0.55);
+  font-weight: 700;
+  text-align: center;
+  animation: fade-in 500ms ease-out;
+}
+
+.cue strong { color: var(--c); color: color-mix(in srgb, var(--c) 78%, var(--ink)); }
+
+/* Hidden corner: hold 2 s to open the settings. */
+.corner {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 140px;
+  height: 140px;
+  z-index: 5;
+  touch-action: none;
+}
+
+.corner .ring {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 6px solid var(--muted);
+  opacity: 0;
+  transform: scale(0.4);
+}
+
+.corner.holding .ring {
+  opacity: 0.8;
+  transform: scale(1);
+  transition: transform 2s linear, opacity 300ms ease;
+}
+
+.panel {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 16px;
-  width: 100%;
+  background: rgb(0 0 0 / 0.45);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.panel-box {
+  width: min(720px, 92vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 24px;
+  padding: 28px 32px;
+  box-shadow: 0 10px 40px rgb(0 0 0 / 0.3);
+}
+
+.panel h2 { margin: 0 0 18px; font-size: 34px; }
+
+.panel .row { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+
+.panel button {
+  min-height: 64px;
+  padding: 0 22px;
   border: 0;
-  padding: 18px 20px;
-  background: var(--c);
-  color: #ffffff;
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--ink);
   font-family: inherit;
-  font-size: calc(var(--size) * 0.8);
+  font-size: 28px;
+  font-weight: 700;
   cursor: pointer;
 }
 
-.cue .dot { width: 0.6em; height: 0.6em; border-radius: 50%; background: #ffffff; }
-.cue small { font-size: 0.45em; opacity: 0.9; margin-left: 12px; }
-.cue.flash { animation: cue-flash 0.6s ease-in-out 3; }
+.panel .row button { flex: 1; }
+.size-label { flex: 1; text-align: center; font-size: 26px; color: var(--muted); }
+.panel .hint { margin: 18px 0 10px; font-size: 22px; color: var(--muted); }
+.panel .close { width: 100%; margin-top: 22px; background: var(--ink); color: var(--card); }
 
-@keyframes cue-flash { 50% { filter: brightness(1.35); transform: scale(1.01); } }
+.speakers { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.speaker-pill {
+  --c: #2563eb;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 4px solid var(--c) !important;
+  background: var(--card) !important;
+  font-size: 24px !important;
+}
+
+.speaker-pill .dot { width: 18px; height: 18px; border-radius: 50%; background: var(--c); }
+.speaker-pill.followed { background: var(--c) !important; color: #ffffff !important; }
+.speaker-pill.followed .dot { background: #ffffff; }
+.speaker-pill.unfollowed { opacity: 0.55; border-style: dashed !important; }
 
 .hidden { display: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
-  .conversation { scroll-behavior: auto; }
-  .speaker-pill.talking .dot, .cue.flash, .turn .typing { animation: none; }
+  .turn.fade-in, .cue { animation: none; }
 }
 
-/* Five or more speakers: smaller pills so the bar stays on one or two lines. */
-.speakers.many { gap: 8px; }
-.speakers.many .speaker-pill { font-size: 20px; padding: 5px 12px; border-width: 3px; gap: 7px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

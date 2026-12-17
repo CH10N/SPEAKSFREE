@@ -3,30 +3,43 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#fbfaf7" />
+    <meta name="theme-color" content="#f4efe6" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>Meelezen</title>
     <link rel="stylesheet" href="/tablet.css" />
   </head>
   <body>
-    <header class="bar">
-      <div id="speakers" class="speakers" aria-label="Wie praat er; tik om te volgen"></div>
-      <div class="tools" aria-label="Weergave">
-        <button id="smaller" type="button" aria-label="Kleinere letters">A−</button>
-        <button id="bigger" type="button" aria-label="Grotere letters">A+</button>
-        <button id="theme" type="button" aria-label="Licht of donker">Donker</button>
-        <button id="full" type="button" aria-label="Volledig scherm">⛶</button>
-      </div>
-    </header>
+    <!-- Oma-modus: alleen de laatste zinnen, heel groot. Geen knoppen in beeld.
+         Instellingen: houd de rechterbovenhoek 2 tellen ingedrukt. -->
+    <div id="offline" class="offline hidden" role="alert">Even geen verbinding met de laptop…</div>
 
-    <button id="cue" class="cue hidden" type="button" aria-live="assertive"></button>
-
-    <div id="offline" class="offline hidden" role="alert">Geen verbinding met de laptop. Even geduld…</div>
+    <div id="cue" class="cue hidden" aria-live="assertive"></div>
 
     <main id="conversation" class="conversation" aria-live="polite">
       <p id="empty" class="empty">Wacht op het gesprek…</p>
     </main>
+
+    <div id="corner" class="corner" aria-hidden="true"><span class="ring"></span></div>
+
+    <section id="panel" class="panel hidden" role="dialog" aria-label="Instellingen">
+      <div class="panel-box">
+        <h2>Instellingen</h2>
+        <div class="row">
+          <button id="smaller" type="button" aria-label="Kleinere letters">A−</button>
+          <span id="sizeLabel" class="size-label">Letters</span>
+          <button id="bigger" type="button" aria-label="Grotere letters">A+</button>
+        </div>
+        <div class="row">
+          <button id="theme" type="button">Donker</button>
+          <button id="full" type="button">Volledig scherm</button>
+        </div>
+        <p class="hint">Wie volgen? Tik op namen. Niemand gekozen = iedereen.</p>
+        <div id="speakers" class="speakers"></div>
+        <p id="screenHint" class="hint hidden">Tip: zet op de tablet ‘scherm uit’ op <b>nooit</b>, dan blijft de tekst zichtbaar.</p>
+        <button id="close" type="button" class="close">Klaar</button>
+      </div>
+    </section>
 
     <script src="/tablet.js"></script>
   </body>

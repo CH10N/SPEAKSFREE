@@ -134,6 +134,28 @@ Zet in `recordings\demo` (genegeerd door git) een paar Nederlandse WAV-bestanden
 één spreker per bestand, of geef een andere map met `-DemoFolder`. Er wordt niets
 opgenomen of opgeslagen. Wees de eerste vier seconden stil voor de ruismeting.
 
+### Eén klik: Oma ondertitels
+
+Eén keer uitvoeren zet een snelkoppeling "Oma ondertitels" op het bureaublad:
+
+```powershell
+.\scripts\maak-snelkoppeling.ps1
+```
+
+Dubbelklikken start de app met het snelle GPU-model (large-v3-turbo), maakt het
+leesscherm bereikbaar via wifi en opent op de laptop een startscherm met het
+tablet-adres groot en een QR-code (lokaal gemaakt met `segno`, zonder
+internetdienst). De namen van de vorige keer worden onthouden. Testen zonder
+DJI: `.\scripts\oma-ondertitels.ps1 -Demo` of `-DemoMic`.
+
+Het leesscherm staat standaard in Oma-modus: alleen de laatste paar zinnen,
+heel groot, met per spreker een grote naam in de eigen kleur en een dikke
+kleurbalk. Er staan geen knoppen in beeld en er beweegt niets behalve een
+zachte fade-in. De eerste tik zet volledig scherm aan. Instellingen (letters,
+licht/donker, wie volgen, volledig scherm): houd de rechterbovenhoek 2 tellen
+ingedrukt (op een laptop: toets `i`). Het scherm aan houden lukt via `http`
+niet altijd; zet dan op de tablet "scherm uit" op nooit.
+
 ### Leesscherm op de tablet
 
 De laptop doet de spraakherkenning; de tablet toont alleen de tekst, heel groot,

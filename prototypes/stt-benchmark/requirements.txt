@@ -11,3 +11,4 @@ num2words==0.5.14
 # Test runner.
 pytest==9.2.0
 
+segno==1.6.6

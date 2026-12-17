@@ -1,38 +1,48 @@
-// Leesscherm voor de tablet. Alleen lezen: haalt /api/status op en toont de
-// laatste beurten heel groot, iedere spreker in een eigen kleur.
+// Leesscherm voor de tablet, "Oma-modus". Alleen lezen: haalt /api/status op
+// en toont alleen de laatste paar zinnen, heel groot, met per spreker een grote
+// naam in de eigen kleur en een dikke kleurbalk.
 //
-// - Live woorden: wat iemand nu zegt staat in grijs en wordt bij de pauze de
-//   definitieve zin.
-// - Volgen: tik op een naam bovenaan om alleen die sprekers groot te tonen. De
-//   rest wordt klein. Niemand gekozen = iedereen groot.
-// - Meedoen: begint iemand te praten die een tijd stil was, dan verschijnt zijn
-//   naam groot bovenaan (en trilt de tablet als dat kan).
-const MAX_TURNS = 8;
-const SIZES = [32, 38, 44, 52, 60, 70, 82, 96];
+// - Geen knoppen in beeld. Instellingen (letters, licht/donker, wie volgen,
+//   volledig scherm): houd de rechterbovenhoek 2 tellen ingedrukt.
+// - Live woorden: vaste woorden staan meteen zwart, alleen de laatste paar
+//   onzekere woorden zijn grijs.
+// - Meedoen: begint iemand te praten die een tijd stil was, dan staat zijn naam
+//   rustig bovenaan.
+// - Nieuwe tekst komt met een zachte fade-in; verder beweegt er niets.
+const MAX_LINES = 4;
+const SIZES = [40, 48, 56, 64, 72, 82, 94, 108];
+const DEFAULT_SIZE = 3;
 const QUIET_BEFORE_CUE_MS = 20000;
-const CUE_VISIBLE_MS = 5000;
+const CUE_VISIBLE_MS = 6000;
+const HOLD_MS = 2000;
+const PANEL_IDLE_MS = 60000;
 
 const el = {
-  speakers: document.querySelector('#speakers'),
   conversation: document.querySelector('#conversation'),
   empty: document.querySelector('#empty'),
   offline: document.querySelector('#offline'),
   cue: document.querySelector('#cue'),
+  corner: document.querySelector('#corner'),
+  panel: document.querySelector('#panel'),
+  speakers: document.querySelector('#speakers'),
   smaller: document.querySelector('#smaller'),
   bigger: document.querySelector('#bigger'),
+  sizeLabel: document.querySelector('#sizeLabel'),
   theme: document.querySelector('#theme'),
   full: document.querySelector('#full'),
+  close: document.querySelector('#close'),
+  screenHint: document.querySelector('#screenHint'),
 };
 
-let sizeIndex = Number(localStorage.getItem('tablet.size') ?? 3);
-if (!(sizeIndex >= 0 && sizeIndex < SIZES.length)) sizeIndex = 3;
+// Older versions stored a smaller size scale; start Oma-modus at its own default.
+let sizeIndex = Number(localStorage.getItem('oma.size') ?? DEFAULT_SIZE);
+if (!(sizeIndex >= 0 && sizeIndex < SIZES.length)) sizeIndex = DEFAULT_SIZE;
 let theme = localStorage.getItem('tablet.theme') || 'light';
 let following = new Set(JSON.parse(localStorage.getItem('tablet.following') || '[]'));
 let lastStatus = null;
 let lastConversationKey = '';
 let lastSpeakersKey = '';
 let failures = 0;
-// Per channel: when we last saw words from them, and the newest message id seen.
 const lastHeard = new Map();
 let newestSeenId = null;
 let cueTimer = null;
@@ -41,7 +51,8 @@ function applyView() {
   document.documentElement.style.setProperty('--size', `${SIZES[sizeIndex]}px`);
   document.documentElement.dataset.theme = theme;
   el.theme.textContent = theme === 'dark' ? 'Licht' : 'Donker';
-  localStorage.setItem('tablet.size', String(sizeIndex));
+  el.sizeLabel.textContent = `Letters ${sizeIndex + 1} / ${SIZES.length}`;
+  localStorage.setItem('oma.size', String(sizeIndex));
   localStorage.setItem('tablet.theme', theme);
   localStorage.setItem('tablet.following', JSON.stringify([...following]));
 }
@@ -56,125 +67,128 @@ function isFollowed(channel) {
   return following.size === 0 || following.has(channel);
 }
 
-// Opeenvolgende zinnen van dezelfde spreker vormen één beurt. Live woorden
-// komen achter de beurt van die spreker, of als nieuwe beurt onderaan.
+// Consecutive sentences of one speaker form one turn. Each turn gets a key
+// that stays the same while it grows, so only new turns fade in.
 function groupTurns(messages, partials) {
   const turns = [];
   for (const message of messages) {
     const last = turns[turns.length - 1];
-    // display_text keeps the words that were already locked while live.
     const line = { text: message.display_text || message.text, live: false };
-    if (last && last.channel === message.channel) {
-      last.lines.push(line);
-    } else {
-      turns.push({ channel: message.channel, speaker: message.speaker, color: message.color, lines: [line] });
-    }
+    if (last && last.channel === message.channel) last.lines.push(line);
+    else turns.push({ key: `${message.channel}:${message.id}`, channel: message.channel, speaker: message.speaker, color: message.color, lines: [line] });
   }
   for (const partial of partials) {
     const last = turns[turns.length - 1];
-    const line = {
-      text: partial.text,
-      stable: partial.stable ?? '',
-      tail: partial.tail ?? partial.text,
-      live: true,
-    };
+    const line = { text: partial.text, stable: partial.stable ?? '', tail: partial.tail ?? partial.text, live: true };
     if (last && last.channel === partial.channel) last.lines.push(line);
-    else turns.push({ channel: partial.channel, speaker: partial.speaker, color: partial.color, lines: [line] });
+    else turns.push({ key: `${partial.channel}:live`, channel: partial.channel, speaker: partial.speaker, color: partial.color, lines: [line] });
   }
-  return turns.slice(-MAX_TURNS);
+  return turns;
 }
 
-function renderSpeakers(channels) {
-  const key = channels.map((c) => `${c.speaker}|${c.color}|${c.active}`).join('#') + `|${[...following]}`;
-  if (key === lastSpeakersKey) return;
-  lastSpeakersKey = key;
-  // Talking is shown by colour only, so the bar never changes width and the
-  // conversation below it never jumps.
-  el.speakers.classList.toggle('many', channels.length > 4);
-  el.speakers.innerHTML = channels.map((c) => {
-    const classes = ['speaker-pill'];
-    if (c.active) classes.push('talking');
-    if (following.size && !following.has(c.number)) classes.push('unfollowed');
-    if (following.has(c.number)) classes.push('followed');
-    return `<button type="button" class="${classes.join(' ')}" data-channel="${c.number}" style="--c:${escapeText(c.color)}"
-      aria-pressed="${following.has(c.number)}">
-      <span class="dot"></span>${escapeText(c.speaker)}<span class="visually-hidden">${c.active ? ' praat' : ''}</span>
-    </button>`;
-  }).join('');
+// Keep only the newest few sentences, counted from the bottom.
+function lastLines(turns, maxLines) {
+  const kept = [];
+  let room = maxLines;
+  for (let index = turns.length - 1; index >= 0 && room > 0; index -= 1) {
+    const turn = turns[index];
+    const lines = turn.lines.slice(-room);
+    room -= lines.length;
+    kept.unshift({ ...turn, lines });
+  }
+  return kept;
 }
 
-function renderConversation(messages, partials, names) {
-  const key = messages.map((m) => m.id).join(',') + '|' + partials.map((p) => `${p.channel}:${p.text}`).join('/')
-    + '|' + names.join(',') + '|' + [...following];
-  if (key === lastConversationKey) return;
-  lastConversationKey = key;
-
-  const turns = groupTurns(messages, partials);
-  el.empty.classList.toggle('hidden', turns.length > 0);
-  el.conversation.querySelectorAll('.turn').forEach((node) => node.remove());
-  // "Latest" = the newest turn of someone she follows, so a side remark
-  // from someone else doesn't take the big spot.
-  let latestIndex = -1;
-  turns.forEach((turn, index) => { if (isFollowed(turn.channel)) latestIndex = index; });
-  turns.forEach((turn, index) => {
-    const article = document.createElement('article');
-    const classes = ['turn'];
-    if (!isFollowed(turn.channel)) classes.push('aside');
-    else if (index === latestIndex) classes.push('latest');
-    else if (index >= latestIndex - 1) classes.push('recent');
-    article.className = classes.join(' ');
-    article.style.setProperty('--c', turn.color);
-    const name = names[turn.channel - 1] || turn.speaker;
-    const lines = turn.lines.slice(-4).map(renderLine).join('');
-    article.innerHTML = `<span class="who">${escapeText(name)}</span>${lines}`;
-    el.conversation.appendChild(article);
-  });
-  scrollToEnd();
-}
-
-// Live words: locked words in normal ink (they never change again), only the
-// last few unconfirmed words grey. That keeps long sentences readable.
 function renderLine(line) {
   if (!line.live) return `<p class="line">${escapeText(line.text)}</p>`;
   const stable = line.stable ? `<span class="stable">${escapeText(line.stable)}</span> ` : '';
   const tail = line.tail ? `<span class="tail">${escapeText(line.tail)}</span>` : '';
-  return `<p class="line live">${stable}${tail}<span class="typing">…</span></p>`;
+  return `<p class="line live">${stable}${tail}</p>`;
 }
 
-// Follow new text, but leave the screen alone when someone scrolled back to read.
-let pinnedToEnd = true;
-el.conversation.addEventListener('scroll', () => {
-  const gap = el.conversation.scrollHeight - el.conversation.scrollTop - el.conversation.clientHeight;
-  pinnedToEnd = gap < 80;
-});
+function renderConversation(messages, partials, names) {
+  const key = messages.map((m) => m.id).join(',') + '|' + partials.map((p) => `${p.channel}:${p.text}`).join('/')
+    + '|' + names.join(',') + '|' + [...following] + '|' + sizeIndex;
+  if (key === lastConversationKey) return;
+  lastConversationKey = key;
 
-function scrollToEnd(force = false) {
-  if (force || pinnedToEnd) el.conversation.scrollTop = el.conversation.scrollHeight;
+  const turns = lastLines(groupTurns(messages, partials), MAX_LINES);
+  el.empty.classList.toggle('hidden', turns.length > 0);
+
+  const existing = new Map();
+  el.conversation.querySelectorAll('.turn').forEach((node) => existing.set(node.dataset.key, node));
+  let latestIndex = -1;
+  turns.forEach((turn, index) => { if (isFollowed(turn.channel)) latestIndex = index; });
+
+  const nodes = turns.map((turn, index) => {
+    let node = existing.get(turn.key);
+    // Live words that just became a final sentence keep their place: no new fade.
+    if (!node) node = existing.get(`${turn.channel}:live`);
+    if (node) existing.delete(node.dataset.key);
+    else {
+      node = document.createElement('article');
+      node.classList.add('fade-in');
+      node.addEventListener('animationend', () => node.classList.remove('fade-in'), { once: true });
+    }
+    node.dataset.key = turn.key;
+    const classes = ['turn'];
+    if (node.classList.contains('fade-in')) classes.push('fade-in');
+    if (!isFollowed(turn.channel)) classes.push('aside');
+    else if (index === latestIndex) classes.push('latest');
+    else if (index === latestIndex - 1) classes.push('recent');
+    node.className = classes.join(' ');
+    node.style.setProperty('--c', turn.color);
+    const name = names[turn.channel - 1] || turn.speaker;
+    const html = `<span class="who">${escapeText(name)}</span>${turn.lines.map(renderLine).join('')}`;
+    if (node.innerHTML !== html) node.innerHTML = html;
+    return node;
+  });
+  existing.forEach((node) => node.remove());
+  // Only move nodes that are out of place: moving a node restarts its fade-in.
+  nodes.forEach((node, index) => {
+    const current = el.conversation.querySelectorAll('.turn')[index];
+    if (current !== node) el.conversation.insertBefore(node, current || null);
+  });
+  hideCutOffTurns(nodes);
+}
+
+// Long sentences: rather than showing half a turn at the top edge, leave out
+// whole older turns until the rest fits. The newest turn always stays.
+function hideCutOffTurns(nodes) {
+  nodes.forEach((node) => { node.hidden = false; });
+  const top = el.conversation.getBoundingClientRect().top;
+  for (let index = 0; index < nodes.length - 1; index += 1) {
+    if (nodes[index].getBoundingClientRect().top >= top) break;
+    nodes[index].hidden = true;
+  }
+}
+
+function renderSpeakers(channels) {
+  const key = channels.map((c) => `${c.speaker}|${c.color}`).join('#') + `|${[...following]}`;
+  if (key === lastSpeakersKey) return;
+  lastSpeakersKey = key;
+  el.speakers.innerHTML = channels.map((c) => {
+    const classes = ['speaker-pill'];
+    if (following.size && !following.has(c.number)) classes.push('unfollowed');
+    if (following.has(c.number)) classes.push('followed');
+    return `<button type="button" class="${classes.join(' ')}" data-channel="${c.number}" style="--c:${escapeText(c.color)}"
+      aria-pressed="${following.has(c.number)}"><span class="dot"></span>${escapeText(c.speaker)}</button>`;
+  }).join('');
 }
 
 function hideCue() {
   el.cue.classList.add('hidden');
-  scrollToEnd(true);
 }
 
 function showCue(channel) {
-  const name = channel.speaker;
   el.cue.style.setProperty('--c', channel.color);
-  el.cue.dataset.channel = String(channel.number);
-  el.cue.innerHTML = `<span class="dot"></span><strong>${escapeText(name)}</strong>&nbsp;doet mee`
-    + (following.size && !following.has(channel.number) ? '<small>Tik om te volgen</small>' : '');
+  el.cue.innerHTML = `<strong>${escapeText(channel.speaker)}</strong> praat nu ook mee`;
   el.cue.classList.remove('hidden');
-  el.cue.classList.remove('flash');
-  void el.cue.offsetWidth; // restart the flash animation
-  el.cue.classList.add('flash');
-  if (navigator.vibrate) navigator.vibrate([180, 90, 180]);
   clearTimeout(cueTimer);
   cueTimer = setTimeout(hideCue, CUE_VISIBLE_MS);
-  scrollToEnd();
 }
 
-// Words from a channel = a new final message or live words. A cue is shown
-// when that channel was quiet for a while; at page load nobody gets a cue.
+// A cue when someone who was quiet for a while starts talking; none at load.
 function detectJoinIns(status) {
   const now = Date.now();
   const channels = status.channels || [];
@@ -190,7 +204,7 @@ function detectJoinIns(status) {
     const before = lastHeard.get(number);
     if (before === undefined || now - before > QUIET_BEFORE_CUE_MS) {
       const channel = channels.find((c) => c.number === number);
-      if (channel) showCue(channel);
+      if (channel && isFollowed(number)) showCue(channel);
     }
     lastHeard.set(number, now);
   }
@@ -203,8 +217,7 @@ function render() {
   renderConversation(lastStatus.messages || [], lastStatus.partials || [], channels.map((c) => c.speaker));
 }
 
-// After the app restarts with new screen code, reload this page once by itself,
-// so a tablet that stayed open never keeps running old code.
+// After the app restarts with new screen code, reload this page once by itself.
 let seenAppStart = null;
 function reloadIfAppRestarted(status) {
   if (!status || !status.app_started) return;
@@ -224,45 +237,98 @@ async function refresh() {
     render();
   } catch (error) {
     failures += 1;
-    // Eén gemiste poll is normaal op wifi; pas na ~2 s melden.
     if (failures >= 8) el.offline.classList.remove('hidden');
   }
 }
 
-function toggleFollow(channel) {
-  if (following.has(channel)) following.delete(channel);
-  else following.add(channel);
-  applyView();
-  render();
-}
-
+// Screen stays on: Wake Lock where the browser allows it, else a tip in the panel.
+let wakeLock = null;
 async function keepScreenOn() {
+  if (!('wakeLock' in navigator) || !window.isSecureContext) {
+    el.screenHint.classList.remove('hidden');
+    return;
+  }
   try {
-    if ('wakeLock' in navigator && document.visibilityState === 'visible') {
-      await navigator.wakeLock.request('screen');
+    if (document.visibilityState === 'visible' && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
     }
   } catch (error) {
-    // Werkt alleen op https; zet anders 'scherm uit' op de tablet op nooit.
+    el.screenHint.classList.remove('hidden');
   }
 }
 
-el.speakers.addEventListener('click', (event) => {
-  const pill = event.target.closest('.speaker-pill');
-  if (pill) toggleFollow(Number(pill.dataset.channel));
+// --- Hidden settings: hold the top-right corner for 2 seconds. ---
+let holdTimer = null;
+let panelTimer = null;
+
+function openPanel() {
+  el.panel.classList.remove('hidden');
+  touchPanel();
+}
+
+function closePanel() {
+  el.panel.classList.add('hidden');
+  clearTimeout(panelTimer);
+}
+
+function touchPanel() {
+  clearTimeout(panelTimer);
+  panelTimer = setTimeout(closePanel, PANEL_IDLE_MS);
+}
+
+function cancelHold() {
+  clearTimeout(holdTimer);
+  el.corner.classList.remove('holding');
+}
+
+el.corner.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  el.corner.classList.add('holding');
+  holdTimer = setTimeout(() => { cancelHold(); openPanel(); }, HOLD_MS);
 });
-el.cue.addEventListener('click', () => {
-  const channel = Number(el.cue.dataset.channel);
-  if (following.size && !following.has(channel)) toggleFollow(channel);
-  hideCue();
+['pointerup', 'pointerleave', 'pointercancel'].forEach((name) => el.corner.addEventListener(name, cancelHold));
+el.corner.addEventListener('contextmenu', (event) => event.preventDefault());
+
+el.panel.addEventListener('pointerdown', touchPanel);
+el.panel.addEventListener('click', (event) => { if (event.target === el.panel) closePanel(); });
+el.close.addEventListener('click', closePanel);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closePanel();
+  if (event.key === 'i' || event.key === 'I') openPanel();
 });
-el.smaller.addEventListener('click', () => { sizeIndex = Math.max(0, sizeIndex - 1); applyView(); lastConversationKey = ''; render(); });
-el.bigger.addEventListener('click', () => { sizeIndex = Math.min(SIZES.length - 1, sizeIndex + 1); applyView(); lastConversationKey = ''; render(); });
+
+function changeSize(step) {
+  sizeIndex = Math.min(SIZES.length - 1, Math.max(0, sizeIndex + step));
+  applyView();
+  lastConversationKey = '';
+  render();
+}
+
+el.smaller.addEventListener('click', () => changeSize(-1));
+el.bigger.addEventListener('click', () => changeSize(1));
 el.theme.addEventListener('click', () => { theme = theme === 'dark' ? 'light' : 'dark'; applyView(); });
 el.full.addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen?.().catch(() => {});
   keepScreenOn();
 });
+el.speakers.addEventListener('click', (event) => {
+  const pill = event.target.closest('.speaker-pill');
+  if (!pill) return;
+  const channel = Number(pill.dataset.channel);
+  if (following.has(channel)) following.delete(channel);
+  else following.add(channel);
+  applyView();
+  render();
+});
+
+// The first tap on the reading screen (by whoever sets it up) goes full screen
+// and asks to keep the screen on; browsers only allow that after a tap.
+el.conversation.addEventListener('pointerup', () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  keepScreenOn();
+}, { once: true });
 document.addEventListener('visibilitychange', keepScreenOn);
 
 applyView();

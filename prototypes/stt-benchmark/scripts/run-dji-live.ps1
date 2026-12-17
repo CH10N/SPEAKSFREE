@@ -3,6 +3,8 @@ param(
     [string]$Device,
     [int]$Port = 8765,
     [switch]$NoBrowser,
+    # Open op de laptop het startscherm met het tablet-adres en een QR-code.
+    [switch]$StartPage,
     # Ook via wifi bereikbaar, zodat de tablet http://<laptop>:8765/tablet kan openen.
     [switch]$Tablet,
     # Whisper-model; large-v3-turbo draait snel genoeg op een NVIDIA-GPU.
@@ -35,6 +37,7 @@ if (-not (Test-Path -LiteralPath $MeterExe) -or
 $Arguments = @("-m", "src.live_app", "--port", "$Port")
 if ($Device) { $Arguments += @("--device", $Device) }
 if ($NoBrowser) { $Arguments += "--no-browser" }
+if ($StartPage) { $Arguments += "--start-page" }
 if ($Tablet) { $Arguments += "--tablet" }
 if ($Engine) { $Arguments += @("--engine", $Engine) }
 if ($Demo) {
