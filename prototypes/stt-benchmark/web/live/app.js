@@ -13,11 +13,13 @@ const elements = {
   transcriptPanel: document.querySelector('.transcript-panel'),
   viewOptions: [...document.querySelectorAll('.view-option')],
   empty: document.querySelector('#emptyState'),
-  names: [document.querySelector('#speakerOne'), document.querySelector('#speakerTwo')],
-  meters: [document.querySelector('#meterOne'), document.querySelector('#meterTwo')],
-  db: [document.querySelector('#dbOne'), document.querySelector('#dbTwo')],
-  thresholds: [document.querySelector('#thresholdOne'), document.querySelector('#thresholdTwo')],
-  active: [document.querySelector('#activeOne'), document.querySelector('#activeTwo')],
+  speakerGrid: document.querySelector('#speakerGrid'),
+  // Filled by buildSpeakerCards(): one entry per transmitter.
+  names: [],
+  meters: [],
+  db: [],
+  thresholds: [],
+  active: [],
   absoluteThreshold: document.querySelector('#absoluteThresholdSlider'),
   absoluteThresholdValue: document.querySelector('#absoluteThresholdValue'),
   margin: document.querySelector('#marginSlider'),
@@ -73,7 +75,8 @@ function renderMessages(messages) {
       const lane = document.createElement('section');
       lane.className = 'speaker-lane';
       lane.dataset.channel = String(index + 1);
-      lane.style.setProperty('--lane-color', index === 0 ? '#2563eb' : '#d97706');
+      const channel = currentStatus && currentStatus.channels[index];
+      lane.style.setProperty('--lane-color', channel ? channel.color : '#2563eb');
       lane.innerHTML = `<h2 class="speaker-lane-heading">${escapeText(input.value || `Spreker ${index + 1}`)}</h2>`;
       elements.transcript.appendChild(lane);
     });
@@ -126,7 +129,39 @@ function renderMessages(messages) {
   if (added) elements.transcript.scrollTop = elements.transcript.scrollHeight;
 }
 
+// One card per transmitter (2 to 8), rebuilt only when the number changes.
+function buildSpeakerCards(channels) {
+  if (elements.names.length === channels.length) return;
+  elements.speakerGrid.innerHTML = channels.map((channel) => `
+    <article class="speaker-card" data-channel="${channel.number - 1}" style="--c:${escapeText(channel.color)}">
+      <div class="speaker-heading">
+        <span class="channel-dot"></span>
+        <label for="speakerName${channel.number}">Zender ${channel.number}</label>
+        <span class="listening-pill">Stil</span>
+      </div>
+      <input id="speakerName${channel.number}" class="speaker-name" maxlength="40"
+        value="${escapeText(channel.speaker)}" aria-label="Naam van spreker ${channel.number}" />
+      <div class="meter-track" aria-label="Geluidsniveau zender ${channel.number}">
+        <div class="meter-fill"></div>
+      </div>
+      <div class="meter-meta"><span class="meter-db">−60 dBFS</span><span class="meter-threshold"></span></div>
+    </article>`).join('');
+  const cards = [...elements.speakerGrid.querySelectorAll('.speaker-card')];
+  elements.names = cards.map((card) => card.querySelector('.speaker-name'));
+  elements.meters = cards.map((card) => card.querySelector('.meter-fill'));
+  elements.db = cards.map((card) => card.querySelector('.meter-db'));
+  elements.thresholds = cards.map((card) => card.querySelector('.meter-threshold'));
+  elements.active = cards.map((card) => card.querySelector('.listening-pill'));
+  elements.names.forEach((input) => input.addEventListener('input', scheduleSave));
+  elements.speakerGrid.classList.toggle('many', channels.length > 2);
+  // Lanes in the "per speaker" view follow the new set of speakers.
+  elements.transcript.querySelectorAll('.speaker-lane').forEach((lane) => lane.remove());
+  renderedIds.clear();
+  elements.transcript.innerHTML = '';
+}
+
 function renderStatus(status) {
+  buildSpeakerCards(status.channels);
   currentStatus = status;
   elements.badge.textContent = status.calibrating ? 'Kalibreert…' : status.running ? 'Luistert' : 'Gepauzeerd';
   elements.badge.className = `status-badge ${status.calibrating ? 'waiting' : status.running ? 'live' : 'paused'}`;
@@ -242,7 +277,6 @@ elements.settingsButton.addEventListener('click', () => {
   const open = elements.settingsPanel.classList.toggle('hidden') === false;
   elements.settingsButton.setAttribute('aria-expanded', String(open));
 });
-elements.names.forEach((input) => input.addEventListener('input', scheduleSave));
 elements.absoluteThreshold.addEventListener('input', () => {
   elements.absoluteThresholdValue.textContent = `${elements.absoluteThreshold.value} dBFS`;
   scheduleSave();

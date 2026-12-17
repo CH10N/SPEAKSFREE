@@ -87,6 +87,68 @@ class _ClipPlayer:
         return np.concatenate(parts)
 
 
+class _Conversation:
+    """A table conversation for N speakers, block by block.
+
+    Mostly one person talks, regularly a second one cuts in, and now and then
+    3 or 4 talk at once (everyone reacts or laughs). Each speaker has their own
+    sentences. Same interface as _ClipPlayer.read: returns (frames, N).
+    """
+
+    def __init__(self, clips: list[np.ndarray], sample_rate: int, speakers: int, seed: int = 7):
+        self.sample_rate = sample_rate
+        self.speakers = speakers
+        self.rng = np.random.default_rng(seed)
+        self.queues = [list(clips[index::speakers]) or list(clips) for index in range(speakers)]
+        self.next_clip = [0] * speakers
+        self.current: list[np.ndarray | None] = [None] * speakers
+        self.position = [0] * speakers
+        self.quiet_frames = int(CALIBRATION_SECONDS * sample_rate)
+        self.target = 1
+        self.target_left = 0
+
+    def _new_target(self) -> None:
+        roll = self.rng.random()
+        self.target = 1 if roll < 0.55 else 2 if roll < 0.88 else int(self.rng.integers(3, 5))
+        self.target = min(self.target, self.speakers)
+        self.target_left = int(self.rng.uniform(2.0, 5.0) * self.sample_rate)
+
+    def _start(self, speaker: int) -> None:
+        queue = self.queues[speaker]
+        clip = queue[self.next_clip[speaker] % len(queue)]
+        self.next_clip[speaker] += 1
+        lead = np.zeros(int(self.rng.uniform(0.0, 0.6) * self.sample_rate), dtype=np.float32)
+        self.current[speaker] = np.concatenate([lead, clip])
+        self.position[speaker] = 0
+
+    def read(self, frames: int) -> np.ndarray:
+        out = np.zeros((frames, self.speakers), dtype=np.float32)
+        if self.quiet_frames > 0:
+            take = min(frames, self.quiet_frames)
+            self.quiet_frames -= take
+            if take == frames:
+                return out
+        self.target_left -= frames
+        if self.target_left <= 0:
+            self._new_target()
+        talking = [i for i in range(self.speakers) if self.current[i] is not None]
+        idle = [i for i in range(self.speakers) if self.current[i] is None]
+        # Start someone when fewer people talk than the moment calls for.
+        if len(talking) < self.target and idle and self.rng.random() < 0.15:
+            self._start(int(self.rng.choice(idle)))
+        for i in range(self.speakers):
+            clip = self.current[i]
+            if clip is None:
+                continue
+            start = self.position[i]
+            piece = clip[start:start + frames]
+            out[: piece.size, i] = piece
+            self.position[i] += frames
+            if self.position[i] >= clip.size:
+                self.current[i] = None
+        return out
+
+
 class DemoCapture:
     def __init__(
         self,
@@ -98,6 +160,7 @@ class DemoCapture:
         block_ms: int = 50,
         mic_device: int | None = None,
         overlap: bool = False,
+        speakers: int = 2,
     ) -> None:
         self.mic_device = mic_device
         if clips_folder is None and not use_mic:
@@ -118,13 +181,21 @@ class DemoCapture:
         if overlap and clips is not None and not use_mic:
             self.player = _ClipPlayer(clips[0::2], sample_rate, alternate=False)
             self.overlap_player = _ClipPlayer(clips[1::2], sample_rate, alternate=False)
-        self.metadata = RawStreamMetadata(channels=2, sample_rate=sample_rate)
+        self.conversation = None
+        if speakers > 2 and clips is not None and not use_mic:
+            self.conversation = _Conversation(clips, sample_rate, speakers)
+        self.channels = speakers if self.conversation is not None else 2
+        self.metadata = RawStreamMetadata(channels=self.channels, sample_rate=sample_rate)
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
         self.mic_stream = None
         self.rng = np.random.default_rng()
 
     def _mix(self, mic: np.ndarray | None, frames: int) -> np.ndarray:
+        if self.conversation is not None:
+            block = self.conversation.read(frames)
+            noise = self.rng.normal(0.0, NOISE_FLOOR, block.shape).astype(np.float32)
+            return (block + noise).astype(np.float32)
         block = (
             self.player.read(frames)
             if self.player is not None

@@ -13,7 +13,9 @@ param(
     [switch]$DemoMic,
     [string]$DemoFolder = "recordings\demo",
     # Welke pc-microfoon bij -DemoMic, bv. "HyperX". Leeg = Windows-standaardmicrofoon.
-    [string]$MicDevice
+    [string]$MicDevice,
+    # Namen per zender, met komma's, bv. "Chion,Pa,Ma,Opa". De app onthoudt ze.
+    [string]$Names
 )
 
 $ErrorActionPreference = "Stop"
@@ -43,6 +45,7 @@ if ($Demo) {
     $Arguments += @("--demo", $Folder)
 }
 if ($DemoMic) { $Arguments += "--demo-mic" }
+if ($Names) { $Arguments += @("--names", $Names) }
 if ($DemoMic -and $MicDevice) { $Arguments += @("--demo-mic-device", $MicDevice) }
 
 Write-Host "DJI Mic 3-prototype starten..." -ForegroundColor Cyan

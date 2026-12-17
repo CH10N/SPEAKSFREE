@@ -107,6 +107,7 @@ def bare_service(channels=2):
     service.crosstalk_dropped_text = 0
     service.messages = []
     service.next_message_id = 1
+    service.stable_lines = {}
     service.speakers = [
         {"name": "Oma", "color": "#2563eb"},
         {"name": "Jan", "color": "#d97706"},

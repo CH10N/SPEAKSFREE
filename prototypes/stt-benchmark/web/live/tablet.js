@@ -62,15 +62,22 @@ function groupTurns(messages, partials) {
   const turns = [];
   for (const message of messages) {
     const last = turns[turns.length - 1];
+    // display_text keeps the words that were already locked while live.
+    const line = { text: message.display_text || message.text, live: false };
     if (last && last.channel === message.channel) {
-      last.lines.push({ text: message.text, live: false });
+      last.lines.push(line);
     } else {
-      turns.push({ channel: message.channel, speaker: message.speaker, color: message.color, lines: [{ text: message.text, live: false }] });
+      turns.push({ channel: message.channel, speaker: message.speaker, color: message.color, lines: [line] });
     }
   }
   for (const partial of partials) {
     const last = turns[turns.length - 1];
-    const line = { text: partial.text, live: true };
+    const line = {
+      text: partial.text,
+      stable: partial.stable ?? '',
+      tail: partial.tail ?? partial.text,
+      live: true,
+    };
     if (last && last.channel === partial.channel) last.lines.push(line);
     else turns.push({ channel: partial.channel, speaker: partial.speaker, color: partial.color, lines: [line] });
   }
@@ -81,6 +88,9 @@ function renderSpeakers(channels) {
   const key = channels.map((c) => `${c.speaker}|${c.color}|${c.active}`).join('#') + `|${[...following]}`;
   if (key === lastSpeakersKey) return;
   lastSpeakersKey = key;
+  // Talking is shown by colour only, so the bar never changes width and the
+  // conversation below it never jumps.
+  el.speakers.classList.toggle('many', channels.length > 4);
   el.speakers.innerHTML = channels.map((c) => {
     const classes = ['speaker-pill'];
     if (c.active) classes.push('talking');
@@ -88,7 +98,7 @@ function renderSpeakers(channels) {
     if (following.has(c.number)) classes.push('followed');
     return `<button type="button" class="${classes.join(' ')}" data-channel="${c.number}" style="--c:${escapeText(c.color)}"
       aria-pressed="${following.has(c.number)}">
-      <span class="dot"></span>${escapeText(c.speaker)}${c.active ? ' praat…' : ''}
+      <span class="dot"></span>${escapeText(c.speaker)}<span class="visually-hidden">${c.active ? ' praat' : ''}</span>
     </button>`;
   }).join('');
 }
@@ -115,22 +125,36 @@ function renderConversation(messages, partials, names) {
     article.className = classes.join(' ');
     article.style.setProperty('--c', turn.color);
     const name = names[turn.channel - 1] || turn.speaker;
-    const lines = turn.lines.slice(-4)
-      .map((line) => `<p class="line${line.live ? ' live' : ''}">${escapeText(line.text)}${line.live ? '<span class="typing">…</span>' : ''}</p>`)
-      .join('');
+    const lines = turn.lines.slice(-4).map(renderLine).join('');
     article.innerHTML = `<span class="who">${escapeText(name)}</span>${lines}`;
     el.conversation.appendChild(article);
   });
   scrollToEnd();
 }
 
-function scrollToEnd() {
-  el.conversation.scrollTop = el.conversation.scrollHeight;
+// Live words: locked words in normal ink (they never change again), only the
+// last few unconfirmed words grey. That keeps long sentences readable.
+function renderLine(line) {
+  if (!line.live) return `<p class="line">${escapeText(line.text)}</p>`;
+  const stable = line.stable ? `<span class="stable">${escapeText(line.stable)}</span> ` : '';
+  const tail = line.tail ? `<span class="tail">${escapeText(line.tail)}</span>` : '';
+  return `<p class="line live">${stable}${tail}<span class="typing">…</span></p>`;
+}
+
+// Follow new text, but leave the screen alone when someone scrolled back to read.
+let pinnedToEnd = true;
+el.conversation.addEventListener('scroll', () => {
+  const gap = el.conversation.scrollHeight - el.conversation.scrollTop - el.conversation.clientHeight;
+  pinnedToEnd = gap < 80;
+});
+
+function scrollToEnd(force = false) {
+  if (force || pinnedToEnd) el.conversation.scrollTop = el.conversation.scrollHeight;
 }
 
 function hideCue() {
   el.cue.classList.add('hidden');
-  scrollToEnd();
+  scrollToEnd(true);
 }
 
 function showCue(channel) {

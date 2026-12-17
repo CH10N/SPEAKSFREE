@@ -30,6 +30,7 @@ from .crosstalk import (
     TranscriptDeduplicator,
     is_audio_bleed,
 )
+from .anchoring import StableLine
 from .engines import create_engine
 from .paths import PROJECT_ROOT, load_json, project_path
 from .raw_wasapi import RawWasapiCapture
@@ -37,7 +38,19 @@ from .raw_wasapi import RawWasapiCapture
 
 WEB_ROOT = PROJECT_ROOT / "web" / "live"
 DEFAULT_ENGINE = "whisper-small-q5"
-DEFAULT_COLORS = ("#2563eb", "#d97706", "#7c3aed", "#059669")
+DEFAULT_COLORS = (
+    "#2563eb",  # blauw
+    "#d97706",  # oranje
+    "#7c3aed",  # paars
+    "#059669",  # groen
+    "#dc2626",  # rood
+    "#0891b2",  # turquoise
+    "#db2777",  # roze
+    "#65a30d",  # limoen
+)
+# One DJI Mic 3 receiver gives at most 4 separate USB channels (Q mode).
+MAX_CHANNELS = 8
+SPEAKER_NAMES_FILE = "config/speakers.local.json"
 
 
 def rms_to_dbfs(rms: float) -> float:
@@ -302,6 +315,8 @@ class DjiLiveService:
         demo: dict[str, Any] | None = None,
         warm_model: bool = True,
         partial_engine_name: str | None = None,
+        max_channels: int = MAX_CHANNELS,
+        speaker_names: list[str] | None = None,
     ) -> None:
         try:
             import sounddevice as sd
@@ -313,13 +328,14 @@ class DjiLiveService:
         self.requested_device = device
         self.engine_name = engine_name
         self.demo = demo
+        self.max_channels = max(1, min(MAX_CHANNELS, int(max_channels)))
         if demo is not None:
             self._init_demo_device(demo)
         else:
             self.device_index, self.device_info, self.host_api = self._find_device(device)
         self.sample_rate = int(round(float(self.device_info["default_samplerate"])))
-        self.input_channels = min(4, int(self.device_info["max_input_channels"]))
-        self.channels = min(2, self.input_channels)
+        self.input_channels = min(MAX_CHANNELS, int(self.device_info["max_input_channels"]))
+        self.channels = min(self.max_channels, self.input_channels)
         if self.input_channels < 2:
             raise RuntimeError(
                 "De DJI-ontvanger biedt geen twee kanalen. Zet hem op Stereo en verbind via USB."
@@ -342,11 +358,11 @@ class DjiLiveService:
         self.model_error: str | None = None
         self.messages: list[dict[str, Any]] = []
         self.next_message_id = 1
-        self.levels = [0.0, 0.0]
-        self.peaks = [0.0, 0.0]
+        self.levels = [0.0 for _ in range(self.channels)]
+        self.peaks = [0.0 for _ in range(self.channels)]
         self.input_levels = [0.0 for _ in range(self.input_channels)]
         self.input_peaks = [0.0 for _ in range(self.input_channels)]
-        self.channel_active = [False, False]
+        self.channel_active = [False for _ in range(self.channels)]
         self.noise_margin_db = 12.0
         self.minimum_voice_dbfs = -35.0
         self.silence_ms = 600
@@ -364,6 +380,8 @@ class DjiLiveService:
         self.partial_min_seconds = 0.8
         self.partial_step_seconds = 0.7
         self.partial_engine = None
+        # Locked live words per sentence: (channel index, segment serial) -> line.
+        self.stable_lines: dict[tuple[int, int], StableLine] = {}
         self.partial_engine_name: str | None = None
         self.partials: dict[int, dict[str, Any]] = {}
         self.partial_frames: dict[int, int] = {}
@@ -379,10 +397,17 @@ class DjiLiveService:
             if demo.get("mic"):
                 # A webcam or desk mic is much quieter than a clip-on DJI mic.
                 self.minimum_voice_dbfs = -55.0
-        self.speakers = [
-            {"name": "Spreker 1", "color": DEFAULT_COLORS[0]},
-            {"name": "Spreker 2", "color": DEFAULT_COLORS[1]},
-        ]
+        self.speakers: list[dict[str, str]] = []
+        self.saved_names = load_speaker_names()
+        if speaker_names:
+            # Names given at start-up win over the saved ones, position by position.
+            for index, name in enumerate(speaker_names[:MAX_CHANNELS]):
+                if name.strip():
+                    while len(self.saved_names) <= index:
+                        self.saved_names.append("")
+                    self.saved_names[index] = name.strip()[:40]
+            save_speaker_names(self.saved_names)
+        self._sync_speakers()
         self.segmenters = [
             ChannelSegmenter(
                 channel=index,
@@ -428,26 +453,45 @@ class DjiLiveService:
         if auto_start:
             self.start_capture()
 
+    def _sync_speakers(self) -> None:
+        """One name and colour per processed channel; keeps names already set."""
+        while len(self.speakers) < self.channels:
+            index = len(self.speakers)
+            saved = self.saved_names[index] if index < len(self.saved_names) else ""
+            self.speakers.append(
+                {
+                    "name": saved or f"Spreker {index + 1}",
+                    "color": DEFAULT_COLORS[index % len(DEFAULT_COLORS)],
+                }
+            )
+        del self.speakers[self.channels:]
+
     def _init_demo_device(self, demo: dict[str, Any]) -> None:
         from .demo_capture import find_mic
 
         rate = 48_000
+        channels = 2
         parts = []
+        if demo.get("speakers") and not demo.get("mic"):
+            channels = max(2, min(MAX_CHANNELS, int(demo["speakers"])))
         if demo.get("mic"):
             index, mic_name, rate = find_mic(demo.get("mic_device"))
             demo["mic_index"] = index
             demo["mic_name"] = mic_name
             parts.append(f"pc-microfoon '{mic_name}' als spreker 1")
         if demo.get("folder"):
-            parts.append(
-                "opnamen als spreker 2" if demo.get("mic") else "opnamen als spreker 1 en 2"
-            )
+            if demo.get("mic"):
+                parts.append("opnamen als spreker 2")
+            elif channels > 2:
+                parts.append(f"gesprek met {channels} sprekers uit opnamen")
+            else:
+                parts.append("opnamen als spreker 1 en 2")
         self.capture_backend = "Demo"
         self.device_index = -1
         self.device_info = {
             "name": "Demo (" + ", ".join(parts) + ")",
             "default_samplerate": rate,
-            "max_input_channels": 2,
+            "max_input_channels": channels,
         }
         self.host_api = "Demo"
 
@@ -526,6 +570,7 @@ class DjiLiveService:
                         sample_rate=self.sample_rate,
                         mic_device=self.demo.get("mic_index"),
                         overlap=bool(self.demo.get("overlap")),
+                        speakers=self.input_channels,
                     )
                 else:
                     capture = RawWasapiCapture(
@@ -541,7 +586,7 @@ class DjiLiveService:
                 ):
                     self.sample_rate = metadata.sample_rate
                     self.input_channels = metadata.channels
-                    self.channels = min(2, self.input_channels)
+                    self.channels = min(self.max_channels, self.input_channels)
                     self.segmenters = [
                         ChannelSegmenter(
                             channel=index,
@@ -557,6 +602,7 @@ class DjiLiveService:
                     self.input_levels = [0.0 for _ in range(self.input_channels)]
                     self.input_peaks = [0.0 for _ in range(self.input_channels)]
                     self.channel_active = [False for _ in range(self.channels)]
+                    self._sync_speakers()
                 self.running = True
                 self.audio_error = None
                 self.last_stream_status = ""
@@ -592,8 +638,8 @@ class DjiLiveService:
                 self.requested_device
             )
             self.sample_rate = int(round(float(self.device_info["default_samplerate"])))
-            self.input_channels = min(4, int(self.device_info["max_input_channels"]))
-            self.channels = min(2, self.input_channels)
+            self.input_channels = min(MAX_CHANNELS, int(self.device_info["max_input_channels"]))
+            self.channels = min(self.max_channels, self.input_channels)
             if self.input_channels < 2:
                 raise RuntimeError(
                     "De DJI-ontvanger biedt geen twee kanalen. Zet hem op Stereo."
@@ -619,6 +665,7 @@ class DjiLiveService:
             self.input_levels = [0.0 for _ in range(self.input_channels)]
             self.input_peaks = [0.0 for _ in range(self.input_channels)]
             self.channel_active = [False for _ in range(self.channels)]
+            self._sync_speakers()
             while not self.audio_queue.empty():
                 try:
                     self.audio_queue.get_nowait()
@@ -894,13 +941,18 @@ class DjiLiveService:
             )
             if not text or not still_current:
                 return
+            line = self.stable_lines.setdefault((channel, serial), StableLine())
+            stable, tail = line.update(text)
             speaker = self.speakers[channel]
             self.partials[channel] = {
                 "channel": channel + 1,
                 "serial": serial,
                 "speaker": speaker["name"],
                 "color": speaker["color"],
-                "text": text,
+                "text": f"{stable} {tail}".strip(),
+                # Locked words never change again; only the tail may.
+                "stable": stable,
+                "tail": tail,
             }
 
     def _publish(
@@ -913,6 +965,11 @@ class DjiLiveService:
         """Show the text, unless a louder channel already showed the same words."""
         own_dbfs = utterance.energy.own_dbfs if utterance.energy else -140.0
         with self.lock:
+            # Tablet text keeps the words that were already locked on screen.
+            line = self.stable_lines.pop((utterance.channel, utterance.serial), None)
+            display = line.merge_final(text) if line is not None else text
+            if len(self.stable_lines) > 64:
+                self.stable_lines.clear()
             remove_ids: list[int] = []
             if self.crosstalk_enabled:
                 decision = self.deduplicator.check(
@@ -939,6 +996,7 @@ class DjiLiveService:
                 raw,
                 utterance.duration_seconds,
                 processing,
+                display=display,
             )
             self.deduplicator.remember(
                 message_id,
@@ -956,6 +1014,7 @@ class DjiLiveService:
         raw: str,
         duration: float,
         processing: float,
+        display: str | None = None,
     ) -> int:
         with self.lock:
             speaker = self.speakers[channel]
@@ -965,6 +1024,9 @@ class DjiLiveService:
                 "speaker": speaker["name"],
                 "color": speaker["color"],
                 "text": text,
+                # What the tablet shows: same as text, but with live words that
+                # were already locked kept in place so the line doesn't jump.
+                "display_text": display or text,
                 "raw_text": raw,
                 "corrected": text.casefold() != raw.casefold(),
                 "time": datetime.now().astimezone().strftime("%H:%M:%S"),
@@ -1004,6 +1066,8 @@ class DjiLiveService:
                 name = str(incoming.get("name", "")).strip()
                 if name:
                     self.speakers[index]["name"] = name[:40]
+            if payload.get("speakers"):
+                save_speaker_names([speaker["name"] for speaker in self.speakers])
 
     def recalibrate(self) -> None:
         """Measure each transmitter's room noise again for three seconds."""
@@ -1016,6 +1080,7 @@ class DjiLiveService:
 
     def clear(self) -> None:
         with self.lock:
+            self.stable_lines.clear()
             self.messages.clear()
             self.deduplicator.clear()
             self.partials.clear()
@@ -1110,6 +1175,7 @@ class DjiLiveService:
                 "mono_suspected": mono_suspected,
                 "correlation": round(correlation, 3) if correlation is not None else None,
                 "dropped_blocks": self.dropped_blocks,
+                "queue": self.inference_queue.qsize(),
                 "stream_status": self.last_stream_status,
                 "audio_error": self.audio_error,
             }
@@ -1230,6 +1296,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Welke pc-microfoon bij --demo-mic (deel van de naam, bv. HyperX). Standaard: de Windows-standaardmicrofoon",
     )
     parser.add_argument(
+        "--names",
+        help="Namen per zender, met komma's: bv. \"Chion,Pa,Ma,Opa\" (worden onthouden)",
+    )
+    parser.add_argument(
+        "--channels",
+        type=int,
+        default=MAX_CHANNELS,
+        help="Hoeveel zenders gebruiken (standaard alle kanalen die de ontvanger geeft)",
+    )
+    parser.add_argument(
+        "--demo-speakers",
+        type=int,
+        default=2,
+        help="Test: aantal sprekers in de demo (2-8), met realistisch door elkaar praten",
+    )
+    parser.add_argument(
         "--demo-overlap",
         action="store_true",
         help="Test: bij --demo praten beide sprekers tegelijk",
@@ -1271,6 +1353,26 @@ def diagnose(device: str | None) -> int:
             )
     print(json.dumps(matches, ensure_ascii=False, indent=2))
     return 0 if matches else 2
+
+
+def load_speaker_names() -> list[str]:
+    """Names from an earlier session (kept on this computer only, not in git)."""
+    try:
+        data = load_json(SPEAKER_NAMES_FILE)
+    except (OSError, ValueError):
+        return []
+    names = data.get("names", []) if isinstance(data, dict) else []
+    return [str(name)[:40] for name in names][:MAX_CHANNELS]
+
+
+def save_speaker_names(names: list[str]) -> None:
+    try:
+        target = project_path(SPEAKER_NAMES_FILE)
+        target.write_text(
+            json.dumps({"names": names}, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+    except OSError:
+        pass
 
 
 def resolve_live_words_engine(choice: str, engine: str, warm_model: bool) -> str | None:
@@ -1318,6 +1420,7 @@ def main(argv: list[str] | None = None) -> int:
             "mic": args.demo_mic,
             "mic_device": args.demo_mic_device,
             "overlap": args.demo_overlap,
+            "speakers": args.demo_speakers,
         }
     partial_engine = resolve_live_words_engine(
         args.live_words_engine, args.engine, warm_model=not args.cold_model
@@ -1328,6 +1431,8 @@ def main(argv: list[str] | None = None) -> int:
         demo=demo,
         warm_model=not args.cold_model,
         partial_engine_name=partial_engine,
+        max_channels=args.channels,
+        speaker_names=[name for name in (args.names or "").split(",")] if args.names else None,
     )
     LiveRequestHandler.service = service
     server = ThreadingHTTPServer((args.host, args.port), LiveRequestHandler)
@@ -1335,6 +1440,9 @@ def main(argv: list[str] | None = None) -> int:
     url = f"http://{local_host}:{args.port}"
     print(f"Invoer: {service.device_info['name']} via {service.host_api}")
     print(f"Kanalen: {service.channels}; samplefrequentie: {service.sample_rate} Hz")
+    print("Sprekers: " + ", ".join(
+        f"{index + 1}={speaker['name']}" for index, speaker in enumerate(service.speakers)
+    ))
     print(f"Model: {args.engine}")
     if service.partial_engine_name:
         print(f"Live woorden: {service.partial_engine_name}")

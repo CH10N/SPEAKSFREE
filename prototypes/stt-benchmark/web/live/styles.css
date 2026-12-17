@@ -156,3 +156,10 @@ footer { color: var(--muted); text-align: center; font-size: .82rem; }
   * { animation: none !important; scroll-behavior: auto !important; }
 }
 a.button { display: inline-block; text-decoration: none; }
+
+/* Any number of transmitters: colour comes from the card itself (--c). */
+.speaker-card[style*="--c"] { border-top-color: var(--c); }
+.speaker-card[style*="--c"] .channel-dot { color: var(--c); }
+.speaker-grid.many { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.speaker-grid.many .speaker-card { padding: 13px; }
+.speaker-grid.many .speaker-name { font-size: clamp(1.15rem, 2.2vw, 1.5rem); margin: 6px 0 10px; }

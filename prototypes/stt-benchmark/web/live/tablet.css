@@ -191,6 +191,10 @@ body {
 
 /* Live words: grey and italic until the speaker pauses. */
 .turn .line.live { color: var(--muted); font-style: italic; }
+/* Locked live words look like final text, so the line does not change look
+   when the sentence is done; only the unconfirmed tail stays grey. */
+.turn .line.live .stable { color: var(--ink, inherit); font-style: normal; }
+.turn .line.live .tail { color: var(--muted); font-style: italic; }
 .turn .typing { animation: blink 1s steps(2, start) infinite; }
 
 @keyframes blink { to { visibility: hidden; } }
@@ -225,3 +229,8 @@ body {
   .conversation { scroll-behavior: auto; }
   .speaker-pill.talking .dot, .cue.flash, .turn .typing { animation: none; }
 }
+
+/* Five or more speakers: smaller pills so the bar stays on one or two lines. */
+.speakers.many { gap: 8px; }
+.speakers.many .speaker-pill { font-size: 20px; padding: 5px 12px; border-width: 3px; gap: 7px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

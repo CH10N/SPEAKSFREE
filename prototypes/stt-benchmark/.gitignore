@@ -23,3 +23,6 @@ results/system-info.json
 references/manifest.local.json
 references/private/
 
+
+# Family names typed into the app (private, per computer)
+config/speakers.local.json

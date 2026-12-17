@@ -23,32 +23,8 @@
 
       <section id="warningPanel" class="warning-panel hidden" role="alert"></section>
 
-      <section class="speaker-grid" aria-label="Microfoons">
-        <article class="speaker-card blue" data-channel="0">
-          <div class="speaker-heading">
-            <span class="channel-dot"></span>
-            <label for="speakerOne">Zender 1</label>
-            <span id="activeOne" class="listening-pill">Stil</span>
-          </div>
-          <input id="speakerOne" class="speaker-name" maxlength="40" value="Spreker 1" aria-label="Naam van spreker 1" />
-          <div class="meter-track" aria-label="Geluidsniveau zender 1">
-            <div id="meterOne" class="meter-fill"></div>
-          </div>
-          <div class="meter-meta"><span id="dbOne">−60 dBFS</span><span id="thresholdOne">grens −48 dBFS</span></div>
-        </article>
-
-        <article class="speaker-card orange" data-channel="1">
-          <div class="speaker-heading">
-            <span class="channel-dot"></span>
-            <label for="speakerTwo">Zender 2</label>
-            <span id="activeTwo" class="listening-pill">Stil</span>
-          </div>
-          <input id="speakerTwo" class="speaker-name" maxlength="40" value="Spreker 2" aria-label="Naam van spreker 2" />
-          <div class="meter-track" aria-label="Geluidsniveau zender 2">
-            <div id="meterTwo" class="meter-fill"></div>
-          </div>
-          <div class="meter-meta"><span id="dbTwo">−60 dBFS</span><span id="thresholdTwo">grens −48 dBFS</span></div>
-        </article>
+      <section id="speakerGrid" class="speaker-grid" aria-label="Microfoons">
+        <!-- One card per transmitter, built by app.js from the status. -->
       </section>
 
       <section class="controls" aria-label="Bediening">

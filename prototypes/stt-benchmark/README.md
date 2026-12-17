@@ -88,6 +88,33 @@ daarna elke 0,46 s bijgewerkt (eerst 0,81 s). De zwarte zin blijft even snel (0,
 de pauze), de GPU is gemiddeld 39% bezig en gebruikt ongeveer 0,5 GB extra geheugen.
 Uitzetten kan met `python -m src.live_app --live-words-engine none`.
 
+### Meer sprekers (tot 8 kanalen)
+
+Eén DJI Mic 3-ontvanger levert in **Q**-modus vier losse USB-kanalen (vier zenders).
+De app gebruikt alle kanalen die de ontvanger geeft, tot 8, met elk een eigen kleur.
+Geef namen mee bij het starten; de app onthoudt ze in `config/speakers.local.json`
+(niet in git):
+
+```powershell
+.\scripts\run-dji-live.ps1 -Tablet -Engine whisper-large-v3-turbo-q5 -Names "Chion,Pa,Ma,Opa"
+```
+
+Loadtest met zes sprekers die als aan tafel door elkaar praten (RTX 4070):
+
+```powershell
+.\.venv\Scripts\python.exe -m src.live_app --engine whisper-large-v3-turbo-q5 --demo recordings\demo --demo-speakers 6
+```
+
+Gemeten: eerste grijze woorden na 0,6 s, de zwarte zin 0,6 s na de pauze, wachtrij
+nooit meer dan 1 zin, GPU gemiddeld ongeveer 60%.
+
+**Rustige live woorden.** Een woord wordt vastgezet zodra twee leesbeurten na elkaar
+het erover eens zijn. Vastgezette woorden staan in gewone inkt en veranderen of
+verschuiven niet meer; alleen de laatste onzekere woorden staan grijs en schuin. Bij
+de definitieve zin blijven de vastgezette woorden staan (`display_text`), zodat de
+regel op de tablet niet verspringt. De tablet scrolt niet meer mee als iemand terug
+heeft gescrold om iets na te lezen.
+
 ### Demo zonder DJI
 
 Zonder ontvanger kun je het scherm toch testen:
