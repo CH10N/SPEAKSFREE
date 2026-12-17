@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$Force
 )
@@ -116,6 +116,11 @@ if ($Force -or -not (Test-Path -LiteralPath (Join-Path $RuntimeRoot "bin\whisper
         throw "whisper-cli.exe is niet aangetroffen in $RuntimeArchive"
     }
     Copy-Item -LiteralPath $Cli.FullName -Destination (Join-Path $RuntimeRoot "bin\whisper-cli.exe") -Force
+    # whisper-server keeps the model loaded between sentences in the live app.
+    $Server = Join-Path $Cli.DirectoryName "whisper-server.exe"
+    if (Test-Path -LiteralPath $Server) {
+        Copy-Item -LiteralPath $Server -Destination (Join-Path $RuntimeRoot "bin\whisper-server.exe") -Force
+    }
     Get-ChildItem -Path $Cli.DirectoryName -Filter "*.dll" | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $RuntimeRoot "bin\$($_.Name)") -Force
     }

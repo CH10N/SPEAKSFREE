@@ -1,10 +1,17 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Device,
     [int]$Port = 8765,
     [switch]$NoBrowser,
     # Ook via wifi bereikbaar, zodat de tablet http://<laptop>:8765/tablet kan openen.
-    [switch]$Tablet
+    [switch]$Tablet,
+    # Whisper-model; large-v3-turbo draait snel genoeg op een NVIDIA-GPU.
+    [string]$Engine,
+    # Zonder DJI testen: opnamen uit -DemoFolder spelen als twee sprekers.
+    [switch]$Demo,
+    # Zonder DJI testen: de gewone pc-microfoon is spreker 1.
+    [switch]$DemoMic,
+    [string]$DemoFolder = "recordings\demo"
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,13 +32,25 @@ $Arguments = @("-m", "src.live_app", "--port", "$Port")
 if ($Device) { $Arguments += @("--device", $Device) }
 if ($NoBrowser) { $Arguments += "--no-browser" }
 if ($Tablet) { $Arguments += "--tablet" }
+if ($Engine) { $Arguments += @("--engine", $Engine) }
+if ($Demo) {
+    $Folder = if ([IO.Path]::IsPathRooted($DemoFolder)) { $DemoFolder } else { Join-Path $ProjectRoot $DemoFolder }
+    if (-not (Get-ChildItem -LiteralPath $Folder -Filter *.wav -ErrorAction SilentlyContinue)) {
+        throw "Geen WAV-opnamen gevonden in $Folder. Zet daar Nederlandse WAV-bestanden of gebruik alleen -DemoMic."
+    }
+    $Arguments += @("--demo", $Folder)
+}
+if ($DemoMic) { $Arguments += "--demo-mic" }
 
 Write-Host "DJI Mic 3-prototype starten..." -ForegroundColor Cyan
+if ($Demo -or $DemoMic) {
+    Write-Host "DEMO: geen DJI nodig. Wees de eerste 4 seconden stil (ruismeting)." -ForegroundColor Magenta
+}
 Write-Host "Audio-invoer: native RAW WASAPI (afzonderlijke transmitters)." -ForegroundColor Green
 Write-Host "De app ondersteunt S (2 USB-kanalen) en Q (4 afzonderlijke USB-kanalen)." -ForegroundColor Yellow
 Write-Host "Gebruik bij dubbele kanalen Q en klik daarna in de app op Microfoon opnieuw verbinden." -ForegroundColor Yellow
 if ($Tablet) {
-    Write-Host "Tablet: open het adres dat hieronder bij 'Tablet' staat. Sta bij de Windows-firewallvraag 'Privénetwerken' toe." -ForegroundColor Green
+    Write-Host "Tablet: open het adres dat hieronder bij 'Tablet' staat. Sta bij de Windows-firewallvraag 'PrivÃ©netwerken' toe." -ForegroundColor Green
 }
 Write-Host "Stoppen kan later met Ctrl+C in dit venster."
 & $Python @Arguments

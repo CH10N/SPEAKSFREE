@@ -1,0 +1,180 @@
+"""Demo input for trying the app without the DJI receiver.
+
+Gives the live app the same thing RawWasapiCapture gives it: float32 blocks of
+shape (frames, 2), one column per speaker.
+
+- With a folder of WAV files: the recordings are "spoken" in real time, taking
+  turns between speaker 1 and speaker 2, with a short pause between sentences.
+- With the PC microphone: you are speaker 1, live. If a folder is given too,
+  its recordings play as speaker 2; otherwise speaker 2 stays silent.
+
+Nothing is recorded or saved. The first seconds are quiet on purpose, so the
+app can measure the room noise like it does with the DJI.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from .raw_wasapi import RawStreamMetadata
+
+TARGET_RMS_DBFS = -22.0
+NOISE_FLOOR = 3e-4  # about -70 dBFS, like a quiet room on a clip-on mic
+CALIBRATION_SECONDS = 4.0
+
+
+def load_demo_clips(folder: Path, sample_rate: int, limit: int = 200) -> list[np.ndarray]:
+    import soundfile as sf
+
+    files = sorted(Path(folder).glob("*.wav"))[:limit]
+    clips: list[np.ndarray] = []
+    for path in files:
+        data, rate = sf.read(str(path), dtype="float32", always_2d=True)
+        mono = data.mean(axis=1)
+        if rate != sample_rate and mono.size:
+            positions = np.linspace(0, mono.size - 1, int(mono.size * sample_rate / rate))
+            mono = np.interp(positions, np.arange(mono.size), mono).astype(np.float32)
+        rms = float(np.sqrt(np.mean(np.square(mono)))) if mono.size else 0.0
+        if rms <= 1e-6:
+            continue
+        gain = (10 ** (TARGET_RMS_DBFS / 20)) / rms
+        clips.append(np.clip(mono * gain, -1.0, 1.0).astype(np.float32))
+    if not clips:
+        raise RuntimeError(f"Geen bruikbare WAV-bestanden gevonden in {folder}")
+    return clips
+
+
+class _ClipPlayer:
+    """Endless sequence of clips with pauses, read in arbitrary block sizes."""
+
+    def __init__(self, clips: list[np.ndarray], sample_rate: int, alternate: bool) -> None:
+        self.clips = clips
+        self.sample_rate = sample_rate
+        self.alternate = alternate
+        self.index = 0
+        self.speaker = 0
+        self.buffer = np.zeros((int(CALIBRATION_SECONDS * sample_rate), 2), dtype=np.float32)
+        self.position = 0
+        self.rng = np.random.default_rng()
+
+    def _next_piece(self) -> np.ndarray:
+        clip = self.clips[self.index % len(self.clips)]
+        self.index += 1
+        pause = np.zeros(int(self.rng.uniform(0.9, 1.8) * self.sample_rate), dtype=np.float32)
+        audio = np.concatenate([clip, pause])
+        piece = np.zeros((audio.size, 2), dtype=np.float32)
+        column = self.speaker if self.alternate else 1
+        piece[:, column] = audio
+        if self.alternate:
+            self.speaker = 1 - self.speaker
+        return piece
+
+    def read(self, frames: int) -> np.ndarray:
+        parts = []
+        needed = frames
+        while needed:
+            if self.position >= len(self.buffer):
+                self.buffer = self._next_piece()
+                self.position = 0
+            take = min(needed, len(self.buffer) - self.position)
+            parts.append(self.buffer[self.position:self.position + take])
+            self.position += take
+            needed -= take
+        return np.concatenate(parts)
+
+
+class DemoCapture:
+    def __init__(
+        self,
+        on_block: Callable[[np.ndarray], None],
+        on_error: Callable[[str], None],
+        clips_folder: Path | None,
+        use_mic: bool,
+        sample_rate: int = 48_000,
+        block_ms: int = 50,
+    ) -> None:
+        if clips_folder is None and not use_mic:
+            raise ValueError("Demo heeft een map met opnamen of de pc-microfoon nodig")
+        self.on_block = on_block
+        self.on_error = on_error
+        self.use_mic = use_mic
+        self.sample_rate = sample_rate
+        self.block_frames = max(1, int(sample_rate * block_ms / 1000))
+        self.player = (
+            _ClipPlayer(load_demo_clips(clips_folder, sample_rate), sample_rate, alternate=not use_mic)
+            if clips_folder is not None
+            else None
+        )
+        self.metadata = RawStreamMetadata(channels=2, sample_rate=sample_rate)
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+        self.mic_stream = None
+        self.rng = np.random.default_rng()
+
+    def _mix(self, mic: np.ndarray | None, frames: int) -> np.ndarray:
+        block = (
+            self.player.read(frames)
+            if self.player is not None
+            else np.zeros((frames, 2), dtype=np.float32)
+        )
+        block = block + self.rng.normal(0.0, NOISE_FLOOR, block.shape).astype(np.float32)
+        if mic is not None:
+            block[:, 0] = mic[:frames]
+        return block.astype(np.float32)
+
+    def start(self) -> RawStreamMetadata:
+        self.stop_event.clear()
+        if self.use_mic:
+            import sounddevice as sd
+
+            def callback(indata, frames, _time, _status):
+                try:
+                    self.on_block(self._mix(indata[:, 0].copy(), frames))
+                except Exception as exc:  # keep the stream alive, report once
+                    self.on_error(f"{type(exc).__name__}: {exc}")
+
+            self.mic_stream = sd.InputStream(
+                channels=1,
+                samplerate=self.sample_rate,
+                blocksize=self.block_frames,
+                dtype="float32",
+                callback=callback,
+            )
+            self.mic_stream.start()
+        else:
+            self.thread = threading.Thread(target=self._clock, name="demo-audio", daemon=True)
+            self.thread.start()
+        return self.metadata
+
+    def _clock(self) -> None:
+        interval = self.block_frames / self.sample_rate
+        next_at = time.perf_counter()
+        while not self.stop_event.is_set():
+            self.on_block(self._mix(None, self.block_frames))
+            next_at += interval
+            delay = next_at - time.perf_counter()
+            if delay > 0:
+                time.sleep(delay)
+            else:
+                next_at = time.perf_counter()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        if self.mic_stream is not None:
+            self.mic_stream.stop()
+            self.mic_stream.close()
+            self.mic_stream = None
+        if self.thread is not None:
+            self.thread.join(2)
+            self.thread = None
+
+
+def default_mic_rate() -> int:
+    import sounddevice as sd
+
+    info = sd.query_devices(kind="input")
+    return int(round(float(info["default_samplerate"])))

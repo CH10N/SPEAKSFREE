@@ -271,6 +271,8 @@ class DjiLiveService:
         device: str | int | None,
         engine_name: str = DEFAULT_ENGINE,
         auto_start: bool = True,
+        demo: dict[str, Any] | None = None,
+        warm_model: bool = True,
     ) -> None:
         try:
             import sounddevice as sd
@@ -281,7 +283,11 @@ class DjiLiveService:
         self.capture_backend = "RAW WASAPI"
         self.requested_device = device
         self.engine_name = engine_name
-        self.device_index, self.device_info, self.host_api = self._find_device(device)
+        self.demo = demo
+        if demo is not None:
+            self._init_demo_device(demo)
+        else:
+            self.device_index, self.device_info, self.host_api = self._find_device(device)
         self.sample_rate = int(round(float(self.device_info["default_samplerate"])))
         self.input_channels = min(4, int(self.device_info["max_input_channels"]))
         self.channels = min(2, self.input_channels)
@@ -289,12 +295,13 @@ class DjiLiveService:
             raise RuntimeError(
                 "De DJI-ontvanger biedt geen twee kanalen. Zet hem op Stereo en verbind via USB."
             )
-        self.sd.check_input_settings(
-            device=self.device_index,
-            channels=self.input_channels,
-            samplerate=self.sample_rate,
-            dtype="float32",
-        )
+        if demo is None:
+            self.sd.check_input_settings(
+                device=self.device_index,
+                channels=self.input_channels,
+                samplerate=self.sample_rate,
+                dtype="float32",
+            )
 
         self.lock = threading.RLock()
         self.audio_queue: queue.Queue[np.ndarray] = queue.Queue(maxsize=160)
@@ -351,7 +358,7 @@ class DjiLiveService:
         config = load_json("config/models.json")
         if engine_name not in config["engines"]:
             raise ValueError(f"Onbekend model: {engine_name}")
-        self.engine = create_engine(engine_name, config)
+        self.engine = self._create_engine(engine_name, config, warm_model)
         self.model_status = "gereed"
 
         self.audio_thread = threading.Thread(
@@ -364,6 +371,38 @@ class DjiLiveService:
         self.inference_thread.start()
         if auto_start:
             self.start_capture()
+
+    def _init_demo_device(self, demo: dict[str, Any]) -> None:
+        from .demo_capture import default_mic_rate
+
+        rate = default_mic_rate() if demo.get("mic") else 48_000
+        parts = []
+        if demo.get("mic"):
+            parts.append("pc-microfoon als spreker 1")
+        if demo.get("folder"):
+            parts.append(
+                "opnamen als spreker 2" if demo.get("mic") else "opnamen als spreker 1 en 2"
+            )
+        self.capture_backend = "Demo"
+        self.device_index = -1
+        self.device_info = {
+            "name": "Demo (" + ", ".join(parts) + ")",
+            "default_samplerate": rate,
+            "max_input_channels": 2,
+        }
+        self.host_api = "Demo"
+
+    @staticmethod
+    def _create_engine(engine_name: str, config: dict[str, Any], warm_model: bool):
+        """Keep whisper.cpp loaded between sentences when whisper-server is present."""
+        entry = config["engines"][engine_name]
+        if warm_model and entry.get("kind") == "whisper.cpp":
+            from .engines.whisper_server_engine import WhisperServerEngine, server_binary_for
+
+            if server_binary_for(entry).is_file():
+                return WhisperServerEngine(engine_name, entry)
+            print("whisper-server ontbreekt; het model wordt per zin opnieuw geladen.")
+        return create_engine(engine_name, config)
 
     def _find_device(self, requested: str | int | None):
         devices = list(self.sd.query_devices())
@@ -416,11 +455,23 @@ class DjiLiveService:
             if self.running:
                 return
             try:
-                capture = RawWasapiCapture(
-                    on_block=self._raw_callback,
-                    on_error=self._raw_error,
-                    device_name="Wireless Mic Rx",
-                )
+                if self.demo is not None:
+                    from .demo_capture import DemoCapture
+
+                    folder = self.demo.get("folder")
+                    capture = DemoCapture(
+                        on_block=self._raw_callback,
+                        on_error=self._raw_error,
+                        clips_folder=Path(folder) if folder else None,
+                        use_mic=bool(self.demo.get("mic")),
+                        sample_rate=self.sample_rate,
+                    )
+                else:
+                    capture = RawWasapiCapture(
+                        on_block=self._raw_callback,
+                        on_error=self._raw_error,
+                        device_name="Wireless Mic Rx",
+                    )
                 metadata = capture.start()
                 self.stream = capture
                 if (
@@ -468,6 +519,9 @@ class DjiLiveService:
     def reconnect(self) -> None:
         """Refresh device metadata and restart the native RAW WASAPI stream."""
         self.stop_capture()
+        if self.demo is not None:
+            self.start_capture()
+            return
         with self.lock:
             # Windows creates a fresh endpoint after a USB reconnect. Refresh the
             # discovery metadata before the native helper selects the new endpoint.
@@ -514,6 +568,9 @@ class DjiLiveService:
     def shutdown(self) -> None:
         self.stop_capture()
         self.stop_event.set()
+        close = getattr(self.engine, "close", None)
+        if close is not None:
+            close()
 
     def _audio_loop(self) -> None:
         while not self.stop_event.is_set():
@@ -1073,6 +1130,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--diagnose", action="store_true", help="Toon DJI-invoer en stop")
+    parser.add_argument(
+        "--demo",
+        metavar="MAP",
+        help="Zonder DJI: speel de WAV-opnamen uit deze map af als sprekers",
+    )
+    parser.add_argument(
+        "--demo-mic",
+        action="store_true",
+        help="Zonder DJI: de gewone pc-microfoon is spreker 1 (met --demo zijn de opnamen spreker 2)",
+    )
+    parser.add_argument(
+        "--cold-model",
+        action="store_true",
+        help="Laad Whisper per zin opnieuw (oude, tragere werkwijze)",
+    )
     return parser
 
 
@@ -1116,12 +1188,17 @@ def main(argv: list[str] | None = None) -> int:
         args.host = "0.0.0.0"
     if args.diagnose:
         return diagnose(args.device)
-    service = DjiLiveService(args.device, args.engine)
+    demo = None
+    if args.demo or args.demo_mic:
+        demo = {"folder": args.demo, "mic": args.demo_mic}
+    service = DjiLiveService(
+        args.device, args.engine, demo=demo, warm_model=not args.cold_model
+    )
     LiveRequestHandler.service = service
     server = ThreadingHTTPServer((args.host, args.port), LiveRequestHandler)
     local_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
     url = f"http://{local_host}:{args.port}"
-    print(f"DJI Mic 3: {service.device_info['name']} via {service.host_api}")
+    print(f"Invoer: {service.device_info['name']} via {service.host_api}")
     print(f"Kanalen: {service.channels}; samplefrequentie: {service.sample_rate} Hz")
     print(f"Model: {args.engine}")
     print(f"Prototype: {url}")

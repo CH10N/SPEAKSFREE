@@ -64,6 +64,41 @@ en adapter hard op Nederlands (`-l nl`), en de vertaaloptie `-tr` wordt nooit
 meegegeven. Vier toekomstige microfoonkanalen worden gesimuleerd met afzonderlijke
 workerprocessen en dus met een eigen modelcontext per worker.
 
+### Snel model op een NVIDIA-GPU
+
+Met de CUDA-build van whisper.cpp in `models/whisper.cpp/bin` haalt Large v3 Turbo
+twee (en zelfs vier) gelijktijdige Nederlandse kanalen ruim bij: ongeveer 0,5 s
+vertraging na het einde van een zin en circa drie keer minder woordfouten dan
+Whisper Small. Kies het model met `-Engine`:
+
+```powershell
+.\scripts\run-dji-live.ps1 -Tablet -Engine whisper-large-v3-turbo-q5
+```
+
+De app houdt het model nu geladen tussen zinnen via `whisper-server` (alleen op
+`127.0.0.1`). Daardoor kost een zin ongeveer 0,3 s in plaats van 1,5 tot 2 s.
+Ontbreekt `whisper-server.exe` naast `whisper-cli.exe`, dan valt de app terug op de
+oude werkwijze; die is ook te forceren met `python -m src.live_app --cold-model`.
+
+### Demo zonder DJI
+
+Zonder ontvanger kun je het scherm toch testen:
+
+```powershell
+# Opnamen uit recordings\demo spelen als spreker 1 en 2 om de beurt
+.\scripts\run-dji-live.ps1 -Tablet -Engine whisper-large-v3-turbo-q5 -Demo
+
+# Jij praat zelf via de gewone pc-microfoon als spreker 1, de opnamen zijn spreker 2
+.\scripts\run-dji-live.ps1 -Tablet -Engine whisper-large-v3-turbo-q5 -DemoMic -Demo
+
+# Alleen de pc-microfoon
+.\scripts\run-dji-live.ps1 -Tablet -Engine whisper-large-v3-turbo-q5 -DemoMic
+```
+
+Zet in `recordings\demo` (genegeerd door git) een paar Nederlandse WAV-bestanden met
+één spreker per bestand, of geef een andere map met `-DemoFolder`. Er wordt niets
+opgenomen of opgeslagen. Wees de eerste vier seconden stil voor de ruismeting.
+
 ### Leesscherm op de tablet
 
 De laptop doet de spraakherkenning; de tablet toont alleen de tekst, heel groot,
