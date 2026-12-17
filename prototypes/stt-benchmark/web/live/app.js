@@ -25,6 +25,8 @@ const elements = {
   calibrate: document.querySelector('#calibrateButton'),
   silence: document.querySelector('#silenceSlider'),
   silenceValue: document.querySelector('#silenceValue'),
+  crosstalk: document.querySelector('#crosstalkToggle'),
+  crosstalkInfo: document.querySelector('#crosstalkInfo'),
 };
 
 let currentStatus = null;
@@ -82,12 +84,23 @@ function renderMessages(messages) {
     });
   }
 
+  // The crosstalk filter can withdraw a softer duplicate; drop it here too.
+  const liveIds = new Set(messages.map((message) => message.id));
+  elements.transcript.querySelectorAll('.message[data-id]').forEach((node) => {
+    const id = Number(node.dataset.id);
+    if (!liveIds.has(id)) {
+      node.remove();
+      renderedIds.delete(id);
+    }
+  });
+
   let added = false;
   for (const message of messages) {
     if (renderedIds.has(message.id)) continue;
     renderedIds.add(message.id);
     const article = document.createElement('article');
     article.className = 'message';
+    article.dataset.id = String(message.id);
     article.style.setProperty('--speaker-color', message.color);
     const correction = message.corrected
       ? `<p class="corrected-note">Modeltekst: ${escapeText(message.raw_text)}</p>`
@@ -138,7 +151,12 @@ function renderStatus(status) {
     elements.marginValue.textContent = `${status.settings.noise_margin_db.toFixed(0)} dB`;
     elements.silence.value = status.settings.silence_ms;
     elements.silenceValue.textContent = `${status.settings.silence_ms} ms`;
+    elements.crosstalk.checked = status.settings.crosstalk_enabled;
     settingsLoaded = true;
+  }
+
+  if (status.crosstalk) {
+    elements.crosstalkInfo.textContent = `Weggefilterd: ${status.crosstalk.dropped_audio} fragmenten (geluid), ${status.crosstalk.dropped_text} dubbele zinnen.`;
   }
 
   const warnings = [];
@@ -178,6 +196,7 @@ function scheduleSave() {
         minimum_voice_dbfs: Number(elements.absoluteThreshold.value),
         noise_margin_db: Number(elements.margin.value),
         silence_ms: Number(elements.silence.value),
+        crosstalk_enabled: elements.crosstalk.checked,
       });
     } catch (error) {
       elements.warning.textContent = error.message;
@@ -242,6 +261,8 @@ elements.silence.addEventListener('input', () => {
   elements.silenceValue.textContent = `${elements.silence.value} ms`;
   scheduleSave();
 });
+
+elements.crosstalk.addEventListener('change', scheduleSave);
 
 elements.viewOptions.forEach((button) => button.addEventListener('click', () => {
   const view = button.dataset.view;

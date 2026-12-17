@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#fbfaf7" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Meelezen</title>
+    <link rel="stylesheet" href="/tablet.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div id="speakers" class="speakers" aria-label="Wie praat er"></div>
+      <div class="tools" aria-label="Weergave">
+        <button id="smaller" type="button" aria-label="Kleinere letters">A−</button>
+        <button id="bigger" type="button" aria-label="Grotere letters">A+</button>
+        <button id="theme" type="button" aria-label="Licht of donker">Donker</button>
+        <button id="full" type="button" aria-label="Volledig scherm">⛶</button>
+      </div>
+    </header>
+
+    <div id="offline" class="offline hidden" role="alert">Geen verbinding met de laptop. Even geduld…</div>
+
+    <main id="conversation" class="conversation" aria-live="polite">
+      <p id="empty" class="empty">Wacht op het gesprek…</p>
+    </main>
+
+    <script src="/tablet.js"></script>
+  </body>
+</html>

@@ -16,6 +16,7 @@
         </div>
         <div class="top-actions">
           <span id="connectionBadge" class="status-badge waiting">Verbinden…</span>
+          <a class="button secondary" href="/tablet" target="_blank" rel="noopener">Tabletscherm</a>
           <button id="fullscreenButton" class="button secondary" type="button">Volledig scherm</button>
         </div>
       </header>
@@ -102,6 +103,11 @@
           <label for="silenceSlider">Nieuwe tekstregel na stilte: <strong id="silenceValue">450 ms</strong></label>
           <input id="silenceSlider" type="range" min="250" max="1200" step="50" value="450" />
           <small>Korter voelt sneller; langer houdt zinnen vaker bij elkaar.</small>
+        </div>
+        <div>
+          <label for="crosstalkToggle"><input id="crosstalkToggle" type="checkbox" checked /> Overspraakfilter</label>
+          <small>Hoort een microfoon de buurman, dan blijft alleen de tekst van de luidste zender staan.</small>
+          <small id="crosstalkInfo"></small>
         </div>
       </section>
 

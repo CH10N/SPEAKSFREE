@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import math
 import queue
 import re
 import signal
+import socket
 import tempfile
 import threading
 import time
@@ -22,6 +24,12 @@ from urllib.parse import urlparse
 import numpy as np
 
 from .audio import TARGET_SAMPLE_RATE, write_pcm16_wav
+from .crosstalk import (
+    SegmentEnergy,
+    SegmentEnergyTracker,
+    TranscriptDeduplicator,
+    is_audio_bleed,
+)
 from .engines import create_engine
 from .paths import PROJECT_ROOT, load_json, project_path
 from .raw_wasapi import RawWasapiCapture
@@ -93,6 +101,11 @@ class CompletedUtterance:
     samples: np.ndarray
     duration_seconds: float
     completed_at: float
+    energy: SegmentEnergy | None = None
+
+    @property
+    def started_at(self) -> float:
+        return self.completed_at - self.duration_seconds
 
 
 class ChannelSegmenter:
@@ -303,6 +316,12 @@ class DjiLiveService:
         self.correlation_ema: float | None = None
         self.correlation_samples = 0
         self.dropped_blocks = 0
+        self.crosstalk_enabled = True
+        self.crosstalk_margin_db = 6.0
+        self.crosstalk_dropped_audio = 0
+        self.crosstalk_dropped_text = 0
+        self.energy_trackers: list[SegmentEnergyTracker] = []
+        self.deduplicator = TranscriptDeduplicator()
         self.last_stream_status = ""
         self.audio_error: str | None = None
         self.speakers = [
@@ -508,6 +527,7 @@ class DjiLiveService:
             with self.lock:
                 self.input_levels = input_levels
                 self.input_peaks = input_peaks
+            completed: list[CompletedUtterance | None] = []
             for index in range(self.channels):
                 mono = block[:, index]
                 rms = input_levels[index]
@@ -523,12 +543,47 @@ class DjiLiveService:
                 utterance = self.segmenters[index].process(mono, rms)
                 with self.lock:
                     self.channel_active[index] = self.segmenters[index].active
+                completed.append(utterance)
+            self._track_segment_energy(block.shape[0], input_levels, completed)
+            for utterance in completed:
                 if utterance is not None:
                     try:
                         self.inference_queue.put_nowait(utterance)
                     except queue.Full:
                         self.dropped_blocks += 1
             self._update_correlation(block)
+
+    def _track_segment_energy(
+        self,
+        frames: int,
+        input_levels: list[float],
+        completed: list[CompletedUtterance | None],
+    ) -> None:
+        """Compare each channel's speech energy with the other channels.
+
+        Runs after all channels processed the block, so "the other channel is
+        speaking" reflects this same block. The block that completes a segment
+        still belongs to it.
+        """
+        count = len(completed)
+        if len(self.energy_trackers) != count:
+            self.energy_trackers = [SegmentEnergyTracker() for _ in range(count)]
+        speaking = [
+            self.segmenters[index].active or completed[index] is not None
+            for index in range(count)
+        ]
+        for index in range(count):
+            tracker = self.energy_trackers[index]
+            if speaking[index]:
+                others = [other for other in range(count) if other != index]
+                other_rms = max((input_levels[other] for other in others), default=0.0)
+                other_active = any(speaking[other] for other in others)
+                tracker.add(input_levels[index], other_rms, other_active, frames)
+            utterance = completed[index]
+            if utterance is not None:
+                utterance.energy = tracker.snapshot()
+            if utterance is not None or not speaking[index]:
+                tracker.reset()
 
     def _update_correlation(self, block: np.ndarray) -> None:
         if block.shape[1] < 2:
@@ -565,6 +620,16 @@ class DjiLiveService:
                 utterance = self.inference_queue.get(timeout=0.2)
             except queue.Empty:
                 continue
+            with self.lock:
+                crosstalk_enabled = self.crosstalk_enabled
+                crosstalk_margin_db = self.crosstalk_margin_db
+            if crosstalk_enabled and is_audio_bleed(
+                utterance.energy, crosstalk_margin_db
+            ):
+                # Neighbour's voice on this mic: the louder channel carries it.
+                with self.lock:
+                    self.crosstalk_dropped_audio += 1
+                continue
             started = time.perf_counter()
             try:
                 samples_16k = resample_to_16k(utterance.samples, self.sample_rate)
@@ -578,16 +643,56 @@ class DjiLiveService:
                 raw = result.transcript_raw.strip()
                 text = dutch_cleanup(raw)
                 if text:
-                    self._add_message(
-                        utterance.channel,
-                        text,
-                        raw,
-                        utterance.duration_seconds,
-                        time.perf_counter() - started,
-                    )
+                    self._publish(utterance, text, raw, time.perf_counter() - started)
             except Exception as exc:
                 with self.lock:
                     self.model_error = f"{type(exc).__name__}: {exc}"
+
+    def _publish(
+        self,
+        utterance: CompletedUtterance,
+        text: str,
+        raw: str,
+        processing: float,
+    ) -> None:
+        """Show the text, unless a louder channel already showed the same words."""
+        own_dbfs = utterance.energy.own_dbfs if utterance.energy else -140.0
+        with self.lock:
+            remove_ids: list[int] = []
+            if self.crosstalk_enabled:
+                decision = self.deduplicator.check(
+                    utterance.channel,
+                    text,
+                    utterance.started_at,
+                    utterance.completed_at,
+                    own_dbfs,
+                )
+                if not decision.keep_new:
+                    self.crosstalk_dropped_text += 1
+                    return
+                remove_ids = decision.remove_ids
+            if remove_ids:
+                self.crosstalk_dropped_text += len(remove_ids)
+                self.deduplicator.forget(remove_ids)
+                dropped = set(remove_ids)
+                self.messages = [
+                    item for item in self.messages if item["id"] not in dropped
+                ]
+            message_id = self._add_message(
+                utterance.channel,
+                text,
+                raw,
+                utterance.duration_seconds,
+                processing,
+            )
+            self.deduplicator.remember(
+                message_id,
+                utterance.channel,
+                text,
+                utterance.started_at,
+                utterance.completed_at,
+                own_dbfs,
+            )
 
     def _add_message(
         self,
@@ -596,7 +701,7 @@ class DjiLiveService:
         raw: str,
         duration: float,
         processing: float,
-    ) -> None:
+    ) -> int:
         with self.lock:
             speaker = self.speakers[channel]
             message = {
@@ -614,6 +719,7 @@ class DjiLiveService:
             self.next_message_id += 1
             self.messages.append(message)
             self.messages = self.messages[-120:]
+            return message["id"]
 
     def configure(self, payload: dict[str, Any]) -> None:
         with self.lock:
@@ -627,6 +733,12 @@ class DjiLiveService:
                 )
             if "silence_ms" in payload:
                 self.silence_ms = max(200, min(2000, int(payload["silence_ms"])))
+            if "crosstalk_enabled" in payload:
+                self.crosstalk_enabled = bool(payload["crosstalk_enabled"])
+            if "crosstalk_margin_db" in payload:
+                self.crosstalk_margin_db = max(
+                    3.0, min(20.0, float(payload["crosstalk_margin_db"]))
+                )
             for index, incoming in enumerate(payload.get("speakers", [])):
                 if index >= len(self.speakers):
                     break
@@ -646,6 +758,7 @@ class DjiLiveService:
     def clear(self) -> None:
         with self.lock:
             self.messages.clear()
+            self.deduplicator.clear()
 
     def status(self) -> dict[str, Any]:
         with self.lock:
@@ -718,6 +831,12 @@ class DjiLiveService:
                     "silence_ms": self.silence_ms,
                     "start_hold_ms": 120,
                     "hysteresis_db": 6.0,
+                    "crosstalk_enabled": self.crosstalk_enabled,
+                    "crosstalk_margin_db": self.crosstalk_margin_db,
+                },
+                "crosstalk": {
+                    "dropped_audio": self.crosstalk_dropped_audio,
+                    "dropped_text": self.crosstalk_dropped_text,
                 },
                 "calibrating": any(
                     not segmenter.calibrated for segmenter in self.segmenters
@@ -761,7 +880,14 @@ class LiveRequestHandler(BaseHTTPRequestHandler):
             "/": ("index.html", "text/html; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+            "/tablet": ("tablet.html", "text/html; charset=utf-8"),
+            "/tablet/": ("tablet.html", "text/html; charset=utf-8"),
+            "/tablet.js": ("tablet.js", "text/javascript; charset=utf-8"),
+            "/tablet.css": ("tablet.css", "text/css; charset=utf-8"),
         }
+        if path == "/" and not self._from_this_computer():
+            # The tablet only gets the read-only reading screen.
+            path = "/tablet"
         selected = static_files.get(path)
         if selected is None:
             self.send_error(HTTPStatus.NOT_FOUND)
@@ -775,8 +901,18 @@ class LiveRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _from_this_computer(self) -> bool:
+        try:
+            return ipaddress.ip_address(self.client_address[0]).is_loopback
+        except ValueError:
+            return False
+
     def do_POST(self) -> None:
         path = urlparse(self.path).path
+        if not self._from_this_computer():
+            # Over wifi the tablet may only read; controls stay on the laptop.
+            self._json({"ok": False, "error": "Alleen op deze computer"}, 403)
+            return
         try:
             if path == "/api/start":
                 self.service.start_capture()
@@ -805,6 +941,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device", help="Apparaatindex of deel van de apparaatnaam")
     parser.add_argument("--engine", default=DEFAULT_ENGINE)
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument(
+        "--tablet",
+        action="store_true",
+        help="Ook bereikbaar via wifi, zodat een tablet het leesscherm kan openen",
+    )
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--diagnose", action="store_true", help="Toon DJI-invoer en stop")
@@ -834,18 +975,38 @@ def diagnose(device: str | None) -> int:
     return 0 if matches else 2
 
 
+def lan_address() -> str | None:
+    """Best guess of this computer's wifi address; sends no traffic."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.168.1.1", 9))
+            address = probe.getsockname()[0]
+    except OSError:
+        return None
+    return None if address.startswith("127.") else address
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.tablet and args.host == "127.0.0.1":
+        args.host = "0.0.0.0"
     if args.diagnose:
         return diagnose(args.device)
     service = DjiLiveService(args.device, args.engine)
     LiveRequestHandler.service = service
     server = ThreadingHTTPServer((args.host, args.port), LiveRequestHandler)
-    url = f"http://{args.host}:{args.port}"
+    local_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
+    url = f"http://{local_host}:{args.port}"
     print(f"DJI Mic 3: {service.device_info['name']} via {service.host_api}")
     print(f"Kanalen: {service.channels}; samplefrequentie: {service.sample_rate} Hz")
     print(f"Model: {args.engine}")
     print(f"Prototype: {url}")
+    if args.host == "0.0.0.0":
+        address = lan_address()
+        if address:
+            print(f"Tablet (zelfde wifi): http://{address}:{args.port}/tablet")
+        else:
+            print(f"Tablet: http://<ip-van-deze-laptop>:{args.port}/tablet")
     print("Stoppen: Ctrl+C")
 
     def stop_server(_signum=None, _frame=None):

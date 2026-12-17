@@ -2,7 +2,9 @@
 param(
     [string]$Device,
     [int]$Port = 8765,
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    # Ook via wifi bereikbaar, zodat de tablet http://<laptop>:8765/tablet kan openen.
+    [switch]$Tablet
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,11 +24,15 @@ if (-not (Test-Path -LiteralPath $MeterExe) -or
 $Arguments = @("-m", "src.live_app", "--port", "$Port")
 if ($Device) { $Arguments += @("--device", $Device) }
 if ($NoBrowser) { $Arguments += "--no-browser" }
+if ($Tablet) { $Arguments += "--tablet" }
 
 Write-Host "DJI Mic 3-prototype starten..." -ForegroundColor Cyan
 Write-Host "Audio-invoer: native RAW WASAPI (afzonderlijke transmitters)." -ForegroundColor Green
 Write-Host "De app ondersteunt S (2 USB-kanalen) en Q (4 afzonderlijke USB-kanalen)." -ForegroundColor Yellow
 Write-Host "Gebruik bij dubbele kanalen Q en klik daarna in de app op Microfoon opnieuw verbinden." -ForegroundColor Yellow
+if ($Tablet) {
+    Write-Host "Tablet: open het adres dat hieronder bij 'Tablet' staat. Sta bij de Windows-firewallvraag 'Privénetwerken' toe." -ForegroundColor Green
+}
 Write-Host "Stoppen kan later met Ctrl+C in dit venster."
 & $Python @Arguments
 exit $LASTEXITCODE

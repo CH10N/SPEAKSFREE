@@ -64,6 +64,42 @@ en adapter hard op Nederlands (`-l nl`), en de vertaaloptie `-tr` wordt nooit
 meegegeven. Vier toekomstige microfoonkanalen worden gesimuleerd met afzonderlijke
 workerprocessen en dus met een eigen modelcontext per worker.
 
+### Leesscherm op de tablet
+
+De laptop doet de spraakherkenning; de tablet toont alleen de tekst, heel groot,
+iedere spreker in een eigen kleur. Start de app met `-Tablet`:
+
+```powershell
+.\scripts\run-dji-live.ps1 -Tablet
+```
+
+Het venster toont dan een regel `Tablet (zelfde wifi): http://192.168.x.x:8765/tablet`.
+Open dat adres in de browser van de tablet (zelfde wifi als de laptop) en tik op
+**⛶** voor volledig scherm. Sta bij de eerste start in de Windows-firewall
+**Privénetwerken** toe. Met **A−/A+** wordt de tekst kleiner of groter en met
+**Donker** wisselt het scherm naar witte letters op zwart; de tablet onthoudt dat.
+Bovenaan licht de naam op van wie er op dat moment praat. Zet het automatisch
+uitschakelen van het tabletscherm op *nooit* of op een lange tijd.
+
+De tablet kan alleen lezen. Pauzeren, namen wijzigen en instellingen kan alleen op
+de laptop zelf (`http://127.0.0.1:8765`). Zonder `-Tablet` blijft alles zoals
+voorheen alleen op de laptop bereikbaar.
+
+### Overspraakfilter
+
+Een dasspeldmicrofoon hoort de buurman ook, alleen zachter. Zonder filter komt
+dezelfde zin dan twee keer op het scherm, één keer in de verkeerde kleur. Het
+filter (standaard aan, uit te zetten onder **Instellingen**) werkt in twee stappen:
+
+1. **Geluid:** een spraakfragment waarvan een andere zender in dezelfde tijd ook
+   spraak hoorde en minstens 6 dB luider was, gaat niet naar het model.
+2. **Tekst:** leveren twee zenders in overlappende tijd vrijwel dezelfde woorden op,
+   dan blijft alleen de tekst van de luidste zender staan.
+
+Praten twee mensen echt tegelijk, dan blijven beide zinnen staan: iedere zender is
+dan het luidst voor de eigen spreker. Onder **Instellingen** staat hoeveel
+fragmenten en dubbele zinnen er zijn weggefilterd. De modelcode is niet aangepast.
+
 ## Wat er al staat
 
 - microfoonlijst, toestemmingscontrole, niveaumeter en clippingwaarschuwing;
