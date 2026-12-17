@@ -155,6 +155,8 @@ opgenomen of opgeslagen. Wees de eerste vier seconden stil voor de ruismeting.
 
 ### Eén klik: Oma ondertitels
 
+Voor de familie: zie [HANDLEIDING.md](HANDLEIDING.md) (starten, tablet koppelen, namen, wat te doen bij problemen).
+
 Eén keer uitvoeren zet een snelkoppeling "Oma ondertitels" op het bureaublad:
 
 ```powershell
