@@ -124,7 +124,8 @@ class WhisperServerEngine(WhisperCppEngine):
                 "--vad-min-speech-duration-ms", str(self.config.get("vad_min_speech_ms", 250)),
                 "--vad-min-silence-duration-ms", str(self.config.get("vad_min_silence_ms", 350)),
                 "--vad-max-speech-duration-s", str(self.config.get("vad_max_speech_seconds", 15)),
-                "--vad-speech-pad-ms", str(self.config.get("vad_speech_pad_ms", 150)),
+                # The live app already cut the sentence; extra padding keeps soft first and last sounds.
+                "--vad-speech-pad-ms", str(max(400, int(self.config.get("vad_speech_pad_ms", 150)))),
                 "--vad-samples-overlap", str(self.config.get("vad_samples_overlap_seconds", 0.1)),
             ])
         # whisper.cpp only translates with -tr. Deliberately never add it.

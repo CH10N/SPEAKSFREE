@@ -117,13 +117,13 @@ class ChannelSegmenter:
         sample_rate: int,
         noise_margin_db: float = 12.0,
         minimum_voice_dbfs: float = -35.0,
-        silence_ms: int = 450,
+        silence_ms: int = 600,
         calibration_ms: int = 3000,
         start_hold_ms: int = 120,
         hysteresis_db: float = 6.0,
         min_speech_ms: int = 250,
-        pre_roll_ms: int = 250,
-        max_seconds: float = 12.0,
+        pre_roll_ms: int = 500,
+        max_seconds: float = 20.0,
     ) -> None:
         self.channel = channel
         self.sample_rate = sample_rate
@@ -255,6 +255,9 @@ class ChannelSegmenter:
         if not complete:
             return None
 
+        if self.silent_frames < self.silence_frames_target:
+            return self._split_long_segment()
+
         samples = np.concatenate(self.active_blocks) if self.active_blocks else mono
         voiced_enough = self.voiced_frames >= self.min_speech_frames
         duration = samples.size / self.sample_rate
@@ -264,6 +267,30 @@ class ChannelSegmenter:
         if not voiced_enough:
             return None
         return CompletedUtterance(self.channel, samples, duration, time.time())
+
+    def _split_long_segment(self) -> CompletedUtterance:
+        """Someone talks on without a pause: cut at the quietest recent block."""
+        window = max(1, int(2.0 * self.sample_rate))
+        frames, cut = 0, len(self.active_blocks)
+        quietest = None
+        for index in range(len(self.active_blocks) - 1, 0, -1):
+            frames += self.active_blocks[index].size
+            if frames > window:
+                break
+            block = self.active_blocks[index]
+            level = float(np.mean(np.square(block))) if block.size else 0.0
+            if quietest is None or level < quietest:
+                quietest, cut = level, index
+        head = self.active_blocks[: cut + 1]
+        tail = self.active_blocks[cut + 1 :]
+        samples = np.concatenate(head)
+        self.active_blocks = [block.copy() for block in tail]
+        self.active_frames = sum(block.size for block in self.active_blocks)
+        self.voiced_frames = self.active_frames
+        self.silent_frames = 0
+        return CompletedUtterance(
+            self.channel, samples, samples.size / self.sample_rate, time.time()
+        )
 
 
 class DjiLiveService:
@@ -321,7 +348,7 @@ class DjiLiveService:
         self.channel_active = [False, False]
         self.noise_margin_db = 12.0
         self.minimum_voice_dbfs = -35.0
-        self.silence_ms = 450
+        self.silence_ms = 600
         self.correlation_ema: float | None = None
         self.correlation_samples = 0
         self.dropped_blocks = 0
