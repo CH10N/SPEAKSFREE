@@ -51,6 +51,7 @@ DEFAULT_COLORS = (
 # One DJI Mic 3 receiver gives at most 4 separate USB channels (Q mode).
 MAX_CHANNELS = 8
 SPEAKER_NAMES_FILE = "config/speakers.local.json"
+APP_STARTED = str(time.time())
 
 
 def rms_to_dbfs(rms: float) -> float:
@@ -1135,6 +1136,8 @@ class DjiLiveService:
                 default=1.0,
             )
             return {
+                # Changes on every start: open pages reload to get new screen code.
+                "app_started": APP_STARTED,
                 "running": self.running,
                 "model": self.engine_name,
                 "model_status": self.model_status,

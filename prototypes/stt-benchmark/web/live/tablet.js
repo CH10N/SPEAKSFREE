@@ -203,11 +203,21 @@ function render() {
   renderConversation(lastStatus.messages || [], lastStatus.partials || [], channels.map((c) => c.speaker));
 }
 
+// After the app restarts with new screen code, reload this page once by itself,
+// so a tablet that stayed open never keeps running old code.
+let seenAppStart = null;
+function reloadIfAppRestarted(status) {
+  if (!status || !status.app_started) return;
+  if (seenAppStart === null) seenAppStart = status.app_started;
+  else if (status.app_started !== seenAppStart) window.location.reload();
+}
+
 async function refresh() {
   try {
     const response = await fetch('/api/status', { cache: 'no-store' });
     if (!response.ok) throw new Error(String(response.status));
     lastStatus = await response.json();
+    reloadIfAppRestarted(lastStatus);
     failures = 0;
     el.offline.classList.add('hidden');
     detectJoinIns(lastStatus);

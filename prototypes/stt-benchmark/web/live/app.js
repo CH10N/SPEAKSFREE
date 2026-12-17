@@ -213,11 +213,22 @@ function renderStatus(status) {
   renderMessages(status.messages);
 }
 
+// After the app restarts with new screen code, reload this page once by itself,
+// so a tablet that stayed open never keeps running old code.
+let seenAppStart = null;
+function reloadIfAppRestarted(status) {
+  if (!status || !status.app_started) return;
+  if (seenAppStart === null) seenAppStart = status.app_started;
+  else if (status.app_started !== seenAppStart) window.location.reload();
+}
+
 async function refresh() {
   try {
     const response = await fetch('/api/status', { cache: 'no-store' });
     if (!response.ok) throw new Error('Geen verbinding');
-    renderStatus(await response.json());
+    const status = await response.json();
+    reloadIfAppRestarted(status);
+    renderStatus(status);
   } catch (error) {
     elements.badge.textContent = 'Geen verbinding';
     elements.badge.className = 'status-badge waiting';

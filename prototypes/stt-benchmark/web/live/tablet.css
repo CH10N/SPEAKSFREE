@@ -194,7 +194,7 @@ body {
 /* Locked live words look like final text, so the line does not change look
    when the sentence is done; only the unconfirmed tail stays grey. */
 .turn .line.live .stable { color: var(--ink, inherit); font-style: normal; }
-.turn .line.live .tail { color: var(--muted); font-style: italic; }
+.turn .line.live .tail { color: var(--muted); font-style: italic; opacity: 0.8; }
 .turn .typing { animation: blink 1s steps(2, start) infinite; }
 
 @keyframes blink { to { visibility: hidden; } }
