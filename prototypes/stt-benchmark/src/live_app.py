@@ -323,6 +323,8 @@ class DjiLiveService:
         partial_engine_name: str | None = None,
         max_channels: int = MAX_CHANNELS,
         speaker_names: list[str] | None = None,
+        receivers: int = 1,
+        extra_mics: list[str] | None = None,
     ) -> None:
         try:
             import sounddevice as sd
@@ -334,6 +336,10 @@ class DjiLiveService:
         self.requested_device = device
         self.engine_name = engine_name
         self.demo = demo
+        # More than one device: e.g. two DJI receivers for 6-8 mics, or extra USB mics.
+        self.receivers = max(1, min(4, int(receivers)))
+        self.extra_mics = list(extra_mics or [])
+        self.devices: list[dict[str, Any]] = []
         self.max_channels = max(1, min(MAX_CHANNELS, int(max_channels)))
         if demo is not None:
             self._init_demo_device(demo)
@@ -584,7 +590,9 @@ class DjiLiveService:
             if self.running:
                 return
             try:
-                if self.demo is not None:
+                if self.demo is not None and int(self.demo.get("devices") or 1) > 1:
+                    capture = self._demo_multi_capture()
+                elif self.demo is not None:
                     from .demo_capture import DemoCapture
 
                     folder = self.demo.get("folder")
@@ -598,6 +606,8 @@ class DjiLiveService:
                         overlap=bool(self.demo.get("overlap")),
                         speakers=self.input_channels,
                     )
+                elif self.receivers > 1 or self.extra_mics:
+                    capture = self._hardware_multi_capture()
                 else:
                     capture = RawWasapiCapture(
                         on_block=self._raw_callback,
@@ -606,6 +616,8 @@ class DjiLiveService:
                     )
                 metadata = capture.start()
                 self.stream = capture
+                devices = getattr(capture, "devices", None)
+                self.devices = devices() if callable(devices) else []
                 if (
                     metadata.sample_rate != self.sample_rate
                     or metadata.channels != self.input_channels
@@ -650,6 +662,57 @@ class DjiLiveService:
                 self.stream = None
             self.running = False
             self.channel_active = [False for _ in self.channel_active]
+
+    def _hardware_multi_capture(self):
+        """Every DJI receiver plus any extra USB mics, as one multi-channel input."""
+        from .demo_capture import find_mic
+        from .multi_capture import MultiCapture, SoundDeviceCapture, parse_extra_mic
+
+        factories = []
+        for nth in range(self.receivers):
+            factories.append((
+                f"DJI-ontvanger {nth + 1}",
+                lambda on_block, on_error, nth=nth: RawWasapiCapture(
+                    on_block=on_block, on_error=on_error,
+                    device_name="Wireless Mic Rx", match_index=nth,
+                ),
+                0.0,
+            ))
+        for spec in self.extra_mics:
+            name, gain = parse_extra_mic(spec)
+            index, found_name, _rate = find_mic(name)
+            factories.append((
+                found_name,
+                lambda on_block, on_error, index=index: SoundDeviceCapture(
+                    on_block=on_block, on_error=on_error, device=index,
+                ),
+                gain,
+            ))
+        return MultiCapture(factories, on_block=self._raw_callback, on_error=self._raw_error)
+
+    def _demo_multi_capture(self):
+        """Test without hardware: several demo 'receivers' side by side."""
+        from .demo_capture import DemoCapture
+        from .multi_capture import MultiCapture
+
+        count = int(self.demo.get("devices") or 2)
+        per_device = max(1, self.input_channels // count)
+        folder = self.demo.get("folder")
+        factories = []
+        for number in range(count):
+            factories.append((
+                f"Demo-ontvanger {number + 1}",
+                lambda on_block, on_error: DemoCapture(
+                    on_block=on_block,
+                    on_error=on_error,
+                    clips_folder=Path(folder) if folder else None,
+                    use_mic=False,
+                    sample_rate=self.sample_rate,
+                    speakers=per_device,
+                ),
+                0.0,
+            ))
+        return MultiCapture(factories, on_block=self._raw_callback, on_error=self._raw_error)
 
     def user_stop(self) -> None:
         """Stop pressed on purpose: the watchdog leaves the microphone off."""
@@ -1237,6 +1300,7 @@ class DjiLiveService:
                     "sample_rate": self.sample_rate,
                     "channels": self.input_channels,
                     "processed_channels": self.channels,
+                    "devices": self.devices,
                 },
                 "channels": channels,
                 "raw_channels": raw_channels,
@@ -1392,6 +1456,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument(
+        "--receivers",
+        type=int,
+        default=1,
+        help="Aantal DJI-ontvangers tegelijk (2 = tot 8 zenders)",
+    )
+    parser.add_argument(
+        "--extra-mic",
+        action="append",
+        default=[],
+        metavar="NAAM[@DB]",
+        help="Extra USB-microfoon naast de DJI (deel van de naam, bv. \"Rode@+6\"); mag vaker",
+    )
+    parser.add_argument(
+        "--demo-devices",
+        type=int,
+        default=1,
+        help="Test: doe alsof er zoveel ontvangers tegelijk zijn",
+    )
     parser.add_argument(
         "--kerst",
         action="store_true",
@@ -1596,6 +1679,7 @@ def main(argv: list[str] | None = None) -> int:
             "mic_device": args.demo_mic_device,
             "overlap": args.demo_overlap,
             "speakers": args.demo_speakers,
+            "devices": args.demo_devices,
         }
     partial_engine = resolve_live_words_engine(
         args.live_words_engine, args.engine, warm_model=not args.cold_model
@@ -1608,6 +1692,8 @@ def main(argv: list[str] | None = None) -> int:
         partial_engine_name=partial_engine,
         max_channels=args.channels,
         speaker_names=[name for name in (args.names or "").split(",")] if args.names else None,
+        receivers=args.receivers,
+        extra_mics=args.extra_mic,
     )
     LiveRequestHandler.service = service
     LiveRequestHandler.tablet_url = None

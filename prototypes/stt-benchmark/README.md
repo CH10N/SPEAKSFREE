@@ -115,6 +115,25 @@ de definitieve zin blijven de vastgezette woorden staan (`display_text`), zodat 
 regel op de tablet niet verspringt. De tablet scrolt niet meer mee als iemand terug
 heeft gescrold om iets na te lezen.
 
+### Twee ontvangers of extra USB-microfoons
+
+Eén DJI-ontvanger geeft maximaal 4 zenders. Voor meer mensen kunnen
+meerdere apparaten tegelijk; de app ziet ze als één grote microfoon
+(ontvanger 1 eerst, dan ontvanger 2, dan extra mics):
+
+```powershell
+.\scripts\oma-ondertitels.ps1 -Receivers 2
+.\scripts\oma-ondertitels.ps1 -ExtraMic "Rode@+6"
+```
+
+`-ExtraMic` kiest een gewone USB-microfoon op (een deel van) de naam;
+`@+6` maakt een zachte goedkope mic 6 dB luider. Elk kanaal meet bij de
+start zijn eigen ruisniveau, dus een rumoerige mic krijgt vanzelf een
+hogere grens. Een apparaat dat wegvalt wordt met stilte aangevuld, zodat
+de rest doorloopt, en de app verbindt het daarna vanzelf opnieuw. Testen
+zonder hardware: `python -m src.live_app --demo recordings\demo
+--demo-speakers 6 --demo-devices 2`.
+
 ### Demo zonder DJI
 
 Zonder ontvanger kun je het scherm toch testen:

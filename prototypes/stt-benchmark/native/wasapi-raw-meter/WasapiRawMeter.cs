@@ -23,9 +23,12 @@ namespace WasapiRawMeter
         {
             string needle = "Wireless Mic Rx";
             bool pcmMode = false;
+            int nth = 0;
             for (int index = 0; index < args.Length - 1; index++)
             {
                 if (args[index] == "--device") needle = args[index + 1];
+                // --nth 1 = the second receiver with the same name.
+                if (args[index] == "--nth") nth = int.Parse(args[index + 1]);
             }
             for (int index = 0; index < args.Length; index++)
             {
@@ -40,7 +43,7 @@ namespace WasapiRawMeter
 
             try
             {
-                RunCapture(needle, pcmMode);
+                RunCapture(needle, pcmMode, nth);
                 return 0;
             }
             catch (Exception exception)
@@ -50,7 +53,7 @@ namespace WasapiRawMeter
             }
         }
 
-        private static void RunCapture(string needle, bool pcmMode)
+        private static void RunCapture(string needle, bool pcmMode, int nth)
         {
             IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
             IMMDeviceCollection collection;
@@ -67,9 +70,13 @@ namespace WasapiRawMeter
                 string name = GetFriendlyName(device);
                 if (name != null && name.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    selected = device;
-                    selectedName = name;
-                    break;
+                    if (nth == 0)
+                    {
+                        selected = device;
+                        selectedName = name;
+                        break;
+                    }
+                    nth--;
                 }
                 Marshal.ReleaseComObject(device);
             }

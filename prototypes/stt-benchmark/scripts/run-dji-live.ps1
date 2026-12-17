@@ -7,6 +7,10 @@ param(
     [switch]$StartPage,
     # Kerstrand op de tablet (via de QR-code op het startscherm).
     [switch]$Kerst,
+    # Twee DJI-ontvangers tegelijk (voor 6-8 zenders).
+    [int]$Receivers = 1,
+    # Extra USB-microfoons naast de DJI, bv. "Rode@+6" (naam@extra dB).
+    [string[]]$ExtraMic,
     # Ook via wifi bereikbaar, zodat de tablet http://<laptop>:8765/tablet kan openen.
     [switch]$Tablet,
     # Whisper-model; large-v3-turbo draait snel genoeg op een NVIDIA-GPU.
@@ -41,6 +45,8 @@ if ($Device) { $Arguments += @("--device", $Device) }
 if ($NoBrowser) { $Arguments += "--no-browser" }
 if ($StartPage) { $Arguments += "--start-page" }
 if ($Kerst) { $Arguments += "--kerst" }
+if ($Receivers -gt 1) { $Arguments += @("--receivers", "$Receivers") }
+foreach ($Mic in $ExtraMic) { if ($Mic) { $Arguments += @("--extra-mic", $Mic) } }
 if ($Tablet) { $Arguments += "--tablet" }
 if ($Engine) { $Arguments += @("--engine", $Engine) }
 if ($Demo) {

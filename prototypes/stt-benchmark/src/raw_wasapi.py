@@ -60,12 +60,15 @@ class RawWasapiCapture:
         device_name: str = "Wireless Mic Rx",
         block_ms: int = 50,
         helper_path: Path = DEFAULT_HELPER,
+        match_index: int = 0,
     ) -> None:
         self.on_block = on_block
         self.on_error = on_error
         self.device_name = device_name
         self.block_ms = block_ms
         self.helper_path = helper_path
+        # 0 = first receiver with this name, 1 = the second one, ...
+        self.match_index = match_index
         self.process: subprocess.Popen[bytes] | None = None
         self.metadata: RawStreamMetadata | None = None
         self.stop_event = threading.Event()
@@ -90,6 +93,8 @@ class RawWasapiCapture:
                 "--device",
                 self.device_name,
                 "--pcm",
+                "--nth",
+                str(self.match_index),
             ],
             cwd=PROJECT_ROOT,
             stdout=subprocess.PIPE,

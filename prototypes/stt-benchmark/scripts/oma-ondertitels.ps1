@@ -11,7 +11,9 @@ param(
     [string]$MicDevice,
     [string]$Names,
     # Rustige kerstrand op de tablet.
-    [switch]$Kerst
+    [switch]$Kerst,
+    [int]$Receivers = 1,
+    [string[]]$ExtraMic
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,6 +33,8 @@ if ($DemoMic) { $Arguments.DemoMic = $true }
 if ($MicDevice) { $Arguments.MicDevice = $MicDevice }
 if ($Names) { $Arguments.Names = $Names }
 if ($Kerst) { $Arguments.Kerst = $true }
+if ($Receivers -gt 1) { $Arguments.Receivers = $Receivers }
+if ($ExtraMic) { $Arguments.ExtraMic = $ExtraMic }
 
 try {
     & (Join-Path $PSScriptRoot "run-dji-live.ps1") @Arguments

@@ -169,7 +169,8 @@ function renderStatus(status) {
   elements.badge.className = `status-badge ${status.calibrating ? 'waiting' : status.running ? 'live' : 'paused'}`;
   elements.listen.textContent = status.running ? 'Pauzeren' : 'Start luisteren';
   elements.deviceName.textContent = status.device.name;
-  elements.deviceDetails.textContent = `${status.device.host_api} · ${status.device.channels} USB-kanalen · ${status.device.processed_channels} gebruikt · ${status.device.sample_rate / 1000} kHz`;
+  elements.deviceDetails.textContent = `${status.device.host_api} · ${status.device.channels} USB-kanalen · ${status.device.processed_channels} gebruikt · ${status.device.sample_rate / 1000} kHz`
+    + ((status.device.devices || []).length > 1 ? ` · ${status.device.devices.map((d) => `${d.name} (${d.channels})`).join(' + ')}` : '');
 
   status.channels.forEach((channel, index) => {
     elements.meters[index].style.width = `${Math.round(channel.level * 100)}%`;
