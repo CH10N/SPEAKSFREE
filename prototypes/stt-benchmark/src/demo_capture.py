@@ -96,7 +96,9 @@ class DemoCapture:
         use_mic: bool,
         sample_rate: int = 48_000,
         block_ms: int = 50,
+        mic_device: int | None = None,
     ) -> None:
+        self.mic_device = mic_device
         if clips_folder is None and not use_mic:
             raise ValueError("Demo heeft een map met opnamen of de pc-microfoon nodig")
         self.on_block = on_block
@@ -138,6 +140,7 @@ class DemoCapture:
                     self.on_error(f"{type(exc).__name__}: {exc}")
 
             self.mic_stream = sd.InputStream(
+                device=self.mic_device,
                 channels=1,
                 samplerate=self.sample_rate,
                 blocksize=self.block_frames,
@@ -173,8 +176,36 @@ class DemoCapture:
             self.thread = None
 
 
-def default_mic_rate() -> int:
+def find_mic(requested: str | int | None) -> tuple[int | None, str, int]:
+    """Pick the microphone for -DemoMic: index, part of the name, or Windows' default.
+
+    Returns (device index or None for the default, display name, sample rate).
+    For a name, MME is preferred: it accepts any sample rate and is the most forgiving.
+    """
     import sounddevice as sd
 
-    info = sd.query_devices(kind="input")
-    return int(round(float(info["default_samplerate"])))
+    devices = list(sd.query_devices())
+    apis = list(sd.query_hostapis())
+    if requested is None or str(requested).strip() == "":
+        info = sd.query_devices(kind="input")
+        return None, str(info["name"]), int(round(float(info["default_samplerate"])))
+    if str(requested).isdigit():
+        index = int(requested)
+        info = devices[index]
+        if int(info["max_input_channels"]) < 1:
+            raise RuntimeError(f"Apparaat {index} is geen microfoon: {info['name']}")
+        return index, str(info["name"]), int(round(float(info["default_samplerate"])))
+    needle = str(requested).lower()
+    preference = {"MME": 3, "Windows DirectSound": 2, "Windows WASAPI": 1}
+    matches = [
+        (preference.get(str(apis[int(info["hostapi"])]["name"]), 0), index, info)
+        for index, info in enumerate(devices)
+        if int(info["max_input_channels"]) > 0 and needle in str(info["name"]).lower()
+    ]
+    if not matches:
+        names = sorted({str(d["name"]) for d in devices if int(d["max_input_channels"]) > 0})
+        raise RuntimeError(
+            f"Geen microfoon gevonden met '{requested}'. Beschikbaar: " + "; ".join(names)
+        )
+    _score, index, info = max(matches, key=lambda item: item[0])
+    return index, str(info["name"]), int(round(float(info["default_samplerate"])))

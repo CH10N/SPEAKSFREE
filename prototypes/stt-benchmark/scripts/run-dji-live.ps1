@@ -11,7 +11,9 @@ param(
     [switch]$Demo,
     # Zonder DJI testen: de gewone pc-microfoon is spreker 1.
     [switch]$DemoMic,
-    [string]$DemoFolder = "recordings\demo"
+    [string]$DemoFolder = "recordings\demo",
+    # Welke pc-microfoon bij -DemoMic, bv. "HyperX". Leeg = Windows-standaardmicrofoon.
+    [string]$MicDevice
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +43,7 @@ if ($Demo) {
     $Arguments += @("--demo", $Folder)
 }
 if ($DemoMic) { $Arguments += "--demo-mic" }
+if ($DemoMic -and $MicDevice) { $Arguments += @("--demo-mic-device", $MicDevice) }
 
 Write-Host "DJI Mic 3-prototype starten..." -ForegroundColor Cyan
 if ($Demo -or $DemoMic) {

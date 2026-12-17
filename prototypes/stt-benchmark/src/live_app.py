@@ -83,7 +83,8 @@ def dutch_cleanup(text: str) -> str:
     # learned from television training captions. Only discard the complete,
     # highly specific line so ordinary mentions of a broadcaster remain intact.
     if re.fullmatch(
-        r"\s*(?:\(\s*c\s*\)|©)\s*(?:tv\s+)?[\wÀ-ÿ .'-]{2,50}\s+(?:19|20)\d{2}\s*[.!]?\s*",
+        # Also without "(C)": "TV GELDERLAND 2021." on its own is the same artefact.
+        r"\s*(?:(?:\(\s*c\s*\)|©)\s*(?:tv\s+)?|tv\s+)[\wÀ-ÿ .'-]{2,50}\s+(?:19|20)\d{2}\s*[.!]?\s*",
         cleaned,
         flags=re.IGNORECASE,
     ):
@@ -340,6 +341,14 @@ class DjiLiveService:
         self.pending_serials: set[tuple[int, int]] = set()
         self.last_stream_status = ""
         self.audio_error: str | None = None
+        if demo is not None:
+            # The demo mixes channels in software, so one channel can never leak
+            # into the other: the crosstalk filter would only throw away real
+            # speech when the (louder) recordings overlap the PC mic.
+            self.crosstalk_enabled = False
+            if demo.get("mic"):
+                # A webcam or desk mic is much quieter than a clip-on DJI mic.
+                self.minimum_voice_dbfs = -55.0
         self.speakers = [
             {"name": "Spreker 1", "color": DEFAULT_COLORS[0]},
             {"name": "Spreker 2", "color": DEFAULT_COLORS[1]},
@@ -373,12 +382,15 @@ class DjiLiveService:
             self.start_capture()
 
     def _init_demo_device(self, demo: dict[str, Any]) -> None:
-        from .demo_capture import default_mic_rate
+        from .demo_capture import find_mic
 
-        rate = default_mic_rate() if demo.get("mic") else 48_000
+        rate = 48_000
         parts = []
         if demo.get("mic"):
-            parts.append("pc-microfoon als spreker 1")
+            index, mic_name, rate = find_mic(demo.get("mic_device"))
+            demo["mic_index"] = index
+            demo["mic_name"] = mic_name
+            parts.append(f"pc-microfoon '{mic_name}' als spreker 1")
         if demo.get("folder"):
             parts.append(
                 "opnamen als spreker 2" if demo.get("mic") else "opnamen als spreker 1 en 2"
@@ -465,6 +477,7 @@ class DjiLiveService:
                         clips_folder=Path(folder) if folder else None,
                         use_mic=bool(self.demo.get("mic")),
                         sample_rate=self.sample_rate,
+                        mic_device=self.demo.get("mic_index"),
                     )
                 else:
                     capture = RawWasapiCapture(
@@ -1141,6 +1154,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Zonder DJI: de gewone pc-microfoon is spreker 1 (met --demo zijn de opnamen spreker 2)",
     )
     parser.add_argument(
+        "--demo-mic-device",
+        metavar="NAAM_OF_NUMMER",
+        help="Welke pc-microfoon bij --demo-mic (deel van de naam, bv. HyperX). Standaard: de Windows-standaardmicrofoon",
+    )
+    parser.add_argument(
         "--cold-model",
         action="store_true",
         help="Laad Whisper per zin opnieuw (oude, tragere werkwijze)",
@@ -1190,7 +1208,7 @@ def main(argv: list[str] | None = None) -> int:
         return diagnose(args.device)
     demo = None
     if args.demo or args.demo_mic:
-        demo = {"folder": args.demo, "mic": args.demo_mic}
+        demo = {"folder": args.demo, "mic": args.demo_mic, "mic_device": args.demo_mic_device}
     service = DjiLiveService(
         args.device, args.engine, demo=demo, warm_model=not args.cold_model
     )
