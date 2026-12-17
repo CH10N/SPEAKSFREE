@@ -30,6 +30,7 @@ from .crosstalk import (
     TranscriptDeduplicator,
     is_audio_bleed,
 )
+from .hallucinations import remove_hallucinations
 from .anchoring import StableLine
 from .engines import create_engine
 from .paths import PROJECT_ROOT, load_json, project_path
@@ -102,6 +103,10 @@ def dutch_cleanup(text: str) -> str:
         cleaned,
         flags=re.IGNORECASE,
     ):
+        return ""
+    # Credits, "bedankt voor het kijken", sound labels and stuck loops.
+    cleaned = remove_hallucinations(cleaned)
+    if not cleaned:
         return ""
     for pattern, replacement in replacements.items():
         cleaned = re.sub(pattern, replacement, cleaned, flags=re.IGNORECASE)
