@@ -401,6 +401,9 @@ class DjiLiveService:
         self.pending_serials: set[tuple[int, int]] = set()
         self.last_stream_status = ""
         self.audio_error: str | None = None
+        self.demo_recorder = None
+        self.demo_record_path: Path | None = None
+        self.demo_record_started: float | None = None
         # Self-healing: the watchdog brings the microphone back by itself after
         # a USB hiccup, unless someone pressed Stop on purpose.
         self.want_running = bool(auto_start)
@@ -575,6 +578,8 @@ class DjiLiveService:
 
     def _raw_callback(self, block: np.ndarray) -> None:
         self.last_block_at = time.monotonic()
+        if self.demo_recorder is not None:
+            self._record_demo(block)
         try:
             self.audio_queue.put_nowait(block)
         except queue.Full:
@@ -714,6 +719,29 @@ class DjiLiveService:
             ))
         return MultiCapture(factories, on_block=self._raw_callback, on_error=self._raw_error)
 
+    def start_demo_recording(self, path: str) -> None:
+        """Save what the demo 'hears' (all speakers mixed) for a demo video."""
+        import wave
+
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        recorder = wave.open(str(target), "wb")
+        recorder.setnchannels(1)
+        recorder.setsampwidth(2)
+        recorder.setframerate(self.sample_rate)
+        self.demo_record_path = target
+        self.demo_recorder = recorder
+
+    def _record_demo(self, block: np.ndarray) -> None:
+        if self.demo_record_started is None:
+            self.demo_record_started = time.time()
+            self.demo_record_path.with_suffix(".start").write_text(
+                f"{self.demo_record_started:.3f}", encoding="utf-8"
+            )
+        # Softer than a plain sum, so two people talking at once do not clip.
+        mixed = np.clip(block.sum(axis=1) * 0.6, -1.0, 1.0)
+        self.demo_recorder.writeframes(float_to_pcm16(mixed))
+
     def user_stop(self) -> None:
         """Stop pressed on purpose: the watchdog leaves the microphone off."""
         self.want_running = False
@@ -814,6 +842,9 @@ class DjiLiveService:
 
     def shutdown(self) -> None:
         self.stop_capture()
+        if self.demo_recorder is not None:
+            self.demo_recorder.close()
+            self.demo_recorder = None
         self.stop_event.set()
         for engine in (self.engine, self.partial_engine):
             close = getattr(engine, "close", None)
@@ -1476,6 +1507,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Test: doe alsof er zoveel ontvangers tegelijk zijn",
     )
     parser.add_argument(
+        "--demo-record",
+        metavar="WAV",
+        help="Test: bewaar het demogeluid (alle sprekers samen) voor een demovideo",
+    )
+    parser.add_argument(
         "--kerst",
         action="store_true",
         help="De QR-code op het startscherm zet de kerstrand op de tablet aan",
@@ -1695,6 +1731,8 @@ def main(argv: list[str] | None = None) -> int:
         receivers=args.receivers,
         extra_mics=args.extra_mic,
     )
+    if args.demo_record and demo is not None:
+        service.start_demo_recording(args.demo_record)
     LiveRequestHandler.service = service
     LiveRequestHandler.tablet_url = None
     server = ThreadingHTTPServer((args.host, args.port), LiveRequestHandler)
