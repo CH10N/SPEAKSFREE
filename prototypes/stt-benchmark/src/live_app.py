@@ -24,6 +24,7 @@ from urllib.parse import urlparse
 import numpy as np
 
 from .audio import TARGET_SAMPLE_RATE, write_pcm16_wav
+from .bleed_gate import BleedGate
 from .crosstalk import (
     SegmentEnergy,
     SegmentEnergyTracker,
@@ -878,13 +879,21 @@ class DjiLiveService:
                 for input_index, peak in enumerate(input_peaks):
                     if peak > 1e-5:
                         self.last_signal_at[input_index] = now
+            # Mute the moments on each mic that are only a neighbour's voice,
+            # before speech detection and before the model hear them.
+            clean = self._remove_bleed(block)
+            clean_levels = list(input_levels)
             completed: list[CompletedUtterance | None] = []
             for index in range(self.channels):
-                mono = block[:, index]
-                rms = input_levels[index]
+                mono = clean[:, index]
+                if clean is not block:
+                    clean_levels[index] = (
+                        float(np.sqrt(np.mean(np.square(mono)))) if mono.size else 0.0
+                    )
+                rms = clean_levels[index]
                 peak = input_peaks[index]
                 with self.lock:
-                    self.levels[index] = rms
+                    self.levels[index] = input_levels[index]
                     self.peaks[index] = peak
                     self.segmenters[index].configure(
                         self.noise_margin_db,
@@ -899,7 +908,9 @@ class DjiLiveService:
                         index, was_active, self.segmenters[index].active, utterance
                     )
                 completed.append(utterance)
-            self._track_segment_energy(block.shape[0], input_levels, completed)
+            self._track_segment_energy(
+                block.shape[0], input_levels, completed, clean_levels
+            )
             for utterance in completed:
                 if utterance is not None:
                     try:
@@ -907,6 +918,20 @@ class DjiLiveService:
                     except queue.Full:
                         self.dropped_blocks += 1
             self._update_correlation(block)
+
+    def _remove_bleed(self, block: np.ndarray) -> np.ndarray:
+        """Return the block with other speakers' voices muted per microphone."""
+        if not self.crosstalk_enabled or self.channels < 2:
+            return block
+        gate = getattr(self, "bleed_gate", None)
+        if (
+            gate is None
+            or gate.channels != self.channels
+            or gate.sample_rate != self.sample_rate
+        ):
+            gate = BleedGate(self.channels, self.sample_rate)
+            self.bleed_gate = gate
+        return gate.process(block[:, : self.channels])
 
     def _track_segment_serial(
         self,
@@ -938,6 +963,7 @@ class DjiLiveService:
         frames: int,
         input_levels: list[float],
         completed: list[CompletedUtterance | None],
+        own_levels: list[float] | None = None,
     ) -> None:
         """Compare each channel's speech energy with the other channels.
 
@@ -958,7 +984,9 @@ class DjiLiveService:
                 others = [other for other in range(count) if other != index]
                 other_rms = max((input_levels[other] for other in others), default=0.0)
                 other_active = any(speaking[other] for other in others)
-                tracker.add(input_levels[index], other_rms, other_active, frames)
+                # Own level after the bleed gate, the others as recorded.
+                own_rms = (own_levels or input_levels)[index]
+                tracker.add(own_rms, other_rms, other_active, frames)
             utterance = completed[index]
             if utterance is not None:
                 utterance.energy = tracker.snapshot()
@@ -1161,6 +1189,12 @@ class DjiLiveService:
                     self.crosstalk_dropped_text += 1
                     return
                 remove_ids = decision.remove_ids
+                if decision.trimmed_text is not None:
+                    # A neighbour's phrase sat inside this sentence: show the rest.
+                    text = display = decision.trimmed_text
+                    self.crosstalk_trimmed_text = (
+                        getattr(self, "crosstalk_trimmed_text", 0) + 1
+                    )
             if remove_ids:
                 self.crosstalk_dropped_text += len(remove_ids)
                 self.deduplicator.forget(remove_ids)
@@ -1353,6 +1387,12 @@ class DjiLiveService:
                 "crosstalk": {
                     "dropped_audio": self.crosstalk_dropped_audio,
                     "dropped_text": self.crosstalk_dropped_text,
+                    "trimmed_text": getattr(self, "crosstalk_trimmed_text", 0),
+                    "muted_share": (
+                        self.bleed_gate.muted_share()
+                        if getattr(self, "bleed_gate", None) is not None
+                        else []
+                    ),
                 },
                 "calibrating": any(
                     not segmenter.calibrated for segmenter in self.segmenters

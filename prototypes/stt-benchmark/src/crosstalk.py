@@ -119,6 +119,53 @@ def text_similarity(first: str, second: str) -> float:
     return matched / min(len(a), len(b))
 
 
+def coverage(text: str, other_text: str) -> float:
+    """Deel van de woorden van `text` dat ook, in volgorde, in `other_text` staat."""
+    a, b = words(text), words(other_text)
+    if not a or not b:
+        return 0.0
+    matcher = SequenceMatcher(a=a, b=b, autojunk=False)
+    return sum(block.size for block in matcher.get_matching_blocks()) / len(a)
+
+
+def remove_copied_words(text: str, louder_text: str, min_run: int = 3) -> str:
+    """Haal uit `text` de stukken van minstens `min_run` woorden op rij die ook
+    in `louder_text` staan. Leestekens rond wat overblijft blijven staan.
+
+    Voorbeeld: Jan zegt "Ik pak de taart" terwijl oma's "wil je nog koffie" in
+    zijn microfoon lekt. Het model maakt er "Ik pak de taart wil je nog koffie"
+    van; na deze stap staat er bij Jan alleen nog "Ik pak de taart".
+    """
+    tokens = list(_WORD.finditer(text))
+    own = [match.group().casefold() for match in tokens]
+    other = words(louder_text)
+    if len(own) < min_run or len(other) < min_run:
+        return text
+    matcher = SequenceMatcher(a=own, b=other, autojunk=False)
+    drop = [False] * len(own)
+    for block in matcher.get_matching_blocks():
+        if block.size >= min_run:
+            for position in range(block.a, block.a + block.size):
+                drop[position] = True
+    if not any(drop):
+        return text
+    pieces: list[str] = []
+    cursor = 0
+    for index, match in enumerate(tokens):
+        if drop[index]:
+            pieces.append(text[cursor : match.start()])
+            cursor = match.end()
+    pieces.append(text[cursor:])
+    cleaned = "".join(pieces)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = re.sub(r"\s+([,.!?;:])", r"\1", cleaned)
+    cleaned = re.sub(r"([,;:])(?:\s*[,;:.!?])+", r"\1", cleaned)
+    cleaned = cleaned.strip(" ,;:")
+    if not words(cleaned):
+        return ""
+    return cleaned[0].upper() + cleaned[1:]
+
+
 @dataclass
 class _Recent:
     message_id: int
@@ -134,6 +181,8 @@ class DedupDecision:
     keep_new: bool
     remove_ids: list[int] = field(default_factory=list)
     reason: str = ""
+    # Set when only part of the sentence was a neighbour's words.
+    trimmed_text: str | None = None
 
 
 class TranscriptDeduplicator:
@@ -168,18 +217,31 @@ class TranscriptDeduplicator:
     ) -> DedupDecision:
         self._prune(ended_at)
         remove: list[int] = []
+        trimmed = text
         for item in self.recent:
             if item.channel == channel:
                 continue
             if not self._overlaps(item, started_at, ended_at):
                 continue
-            if text_similarity(item.text, text) < self.similarity_threshold:
-                continue
             if own_dbfs > item.own_dbfs:
-                remove.append(item.message_id)
-            else:
+                # This channel is the real speaker: withdraw the softer copy,
+                # but only if that message is mostly these same words.
+                if coverage(item.text, trimmed) >= self.similarity_threshold:
+                    remove.append(item.message_id)
+                continue
+            if coverage(trimmed, item.text) >= self.similarity_threshold:
                 return DedupDecision(False, [], "dubbel, ander kanaal luider")
-        return DedupDecision(True, remove, "vervangt zachtere kopie" if remove else "")
+            # Not a copy as a whole, but a louder neighbour's phrase may sit
+            # inside this sentence: cut only that phrase out.
+            trimmed = remove_copied_words(trimmed, item.text)
+            if not trimmed:
+                return DedupDecision(False, [], "alleen woorden van een ander kanaal")
+        return DedupDecision(
+            True,
+            remove,
+            "vervangt zachtere kopie" if remove else "",
+            trimmed if trimmed != text else None,
+        )
 
     def remember(
         self,

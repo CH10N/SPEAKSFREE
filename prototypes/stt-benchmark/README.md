@@ -221,17 +221,55 @@ bovenaan groot "*Naam* doet mee" in zijn kleur, en trilt de tablet als die dat k
 ### Overspraakfilter
 
 Een dasspeldmicrofoon hoort de buurman ook, alleen zachter. Zonder filter komt
-dezelfde zin dan twee keer op het scherm, één keer in de verkeerde kleur. Het
-filter (standaard aan, uit te zetten onder **Instellingen**) werkt in twee stappen:
+diens zin op het scherm in de verkeerde kleur, of midden in je eigen zin. Het
+filter (standaard aan, uit te zetten onder **Instellingen**) werkt in drie lagen:
 
-1. **Geluid:** een spraakfragment waarvan een andere zender in dezelfde tijd ook
-   spraak hoorde en minstens 6 dB luider was, gaat niet naar het model.
-2. **Tekst:** leveren twee zenders in overlappende tijd vrijwel dezelfde woorden op,
-   dan blijft alleen de tekst van de luidste zender staan.
+1. **Per moment (elke 10 ms), vóór spraakdetectie en model.** Is een andere zender
+   op dat moment duidelijk luider, dan is wat deze microfoon hoort de buurman en
+   wordt dat stukje 40 dB gedempt. Zitten mensen zo dicht bij elkaar dat het
+   niveauverschil klein is, dan vergelijkt het filter de golfvorm zelf: overspraak
+   is hetzelfde geluid een paar milliseconden later, eigen spraak niet. De stem van
+   de buurman opent zo geen zin meer op jouw microfoon en komt ook niet meer in je
+   eigen zin terecht. Geen extra vertraging. (`src/bleed_gate.py`)
+2. **Per zin (geluid):** een fragment dat na stap 1 nog steeds veel zachter is dan
+   een andere zender die tegelijk sprak, gaat niet naar het model.
+3. **Per zin (tekst):** leveren twee zenders in overlappende tijd dezelfde woorden
+   op, dan blijft alleen de tekst van de luidste zender staan. Staat er in een
+   langere zin een stuk van drie of meer woorden van de buurman, dan wordt alleen
+   dat stuk eruit gehaald.
 
-Praten twee mensen echt tegelijk, dan blijven beide zinnen staan: iedere zender is
-dan het luidst voor de eigen spreker. Onder **Instellingen** staat hoeveel
-fragmenten en dubbele zinnen er zijn weggefilterd. De modelcode is niet aangepast.
+Praten twee mensen echt tegelijk, dan blijven beide zinnen staan: ieder is op de
+eigen microfoon ongeveer even luid als de ander. Onder **Instellingen** staat
+hoeveel er is weggefilterd. De modelcode is niet aangepast.
+
+**Gemeten** met drie echte spraakopnames op een nagebootste tafel (ieder een eigen
+microfoon, lek naar de buren met vertraging en kamergalm, 48 kHz). "Verkeerde stem"
+is de tijd dat een microfoon de buurman luid genoeg hoort om er tekst van te maken
+terwijl de drager zwijgt:
+
+| Opstelling | Verkeerde stem, om de beurt praten | Eigen spraak behouden | Allemaal tegelijk: eigen spraak behouden |
+| --- | --- | --- | --- |
+| Ruim, 1 m (−12 dB) | 9,4 s → 0,0 s | 100 % | 93 % |
+| Dicht, 60 cm (−8 dB) | 19,3 s → 0,0 s | 100 % | 91 % |
+| Schouder aan schouder (−5 dB) | 24,7 s → 0,5 s | 100 % | 88 % |
+| Dicht, harde en zachte stemmen | 16,1 s → 0,0 s | 100 % | 92 % |
+
+Zwakke plek: praten drie mensen tegelijk en zit een zachte prater tussen twee luide,
+dan gaat van die zachte stem ongeveer de helft verloren. Dat is een nagebootste
+tafel; de DJI-zenders bewerken het geluid zelf ook, dus controleer het met een
+eigen opname:
+
+```powershell
+# 1. Neem een minuut op van de DJI-ontvanger waarin iedereen om de beurt en door
+#    elkaar praat (live app eerst sluiten), en laat het filter erop los:
+.\.venv\Scripts\python.exe -m src.crosstalk_eval --record 60
+# 2. Dezelfde meting als in de tabel, met eigen losse stemopnames:
+.\.venv\Scripts\python.exe -m src.crosstalk_eval --simulate a.wav b.wav c.wav
+```
+
+De eerste opdracht schrijft `recordings\overspraak-test.wav` en
+`recordings\overspraak-test-gefilterd.wav` en toont per kanaal hoeveel is
+gedempt. Luister een kanaal terug: je hoort alleen nog de drager van die zender.
 
 ## Wat er al staat
 

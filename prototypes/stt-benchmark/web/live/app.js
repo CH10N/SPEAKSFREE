@@ -197,7 +197,10 @@ function renderStatus(status) {
   }
 
   if (status.crosstalk) {
-    elements.crosstalkInfo.textContent = `Weggefilterd: ${status.crosstalk.dropped_audio} fragmenten (geluid), ${status.crosstalk.dropped_text} dubbele zinnen.`;
+    elements.crosstalkInfo.textContent = `Weggefilterd: ${status.crosstalk.dropped_audio} fragmenten (geluid), ${status.crosstalk.dropped_text} dubbele zinnen, ${status.crosstalk.trimmed_text || 0} zinnen ingekort.`
+      + ((status.crosstalk.muted_share || []).length
+        ? ` Nu gedempt per zender: ${status.crosstalk.muted_share.map((share) => `${Math.round(share * 100)} %`).join(' · ')}.`
+        : '');
   }
 
   const warnings = [];
