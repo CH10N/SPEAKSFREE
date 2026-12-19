@@ -1858,17 +1858,23 @@ def main(argv: list[str] | None = None) -> int:
     partial_engine = resolve_live_words_engine(
         args.live_words_engine, args.engine, warm_model=not args.cold_model
     )
-    service = DjiLiveService(
-        args.device,
-        args.engine,
-        demo=demo,
-        warm_model=not args.cold_model,
-        partial_engine_name=partial_engine,
-        max_channels=args.channels,
-        speaker_names=[name for name in (args.names or "").split(",")] if args.names else None,
-        receivers=args.receivers,
-        extra_mics=args.extra_mic,
-    )
+    try:
+        service = DjiLiveService(
+            args.device,
+            args.engine,
+            demo=demo,
+            warm_model=not args.cold_model,
+            partial_engine_name=partial_engine,
+            max_channels=args.channels,
+            speaker_names=[name for name in (args.names or "").split(",")] if args.names else None,
+            receivers=args.receivers,
+            extra_mics=args.extra_mic,
+        )
+    except RuntimeError as exc:
+        # Usually: the DJI receiver is not plugged in (yet). The one-click
+        # starter waits and tries again, so no scary traceback here.
+        print(f"Niet gestart: {exc}")
+        return 2
     if args.demo_record and demo is not None:
         service.start_demo_recording(args.demo_record)
     LiveRequestHandler.service = service
