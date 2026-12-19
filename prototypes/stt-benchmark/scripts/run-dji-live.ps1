@@ -11,6 +11,8 @@ param(
     [int]$Receivers = 1,
     # Extra USB-microfoons naast de DJI, bv. "Rode@+6" (naam@extra dB).
     [string[]]$ExtraMic,
+    # Optionele tafelmicrofoon in het midden, bv. "HyperX" of "Jabra". Niet gevonden = gewoon zonder.
+    [string]$TafelMic,
     # Ook via wifi bereikbaar, zodat de tablet http://<laptop>:8765/tablet kan openen.
     [switch]$Tablet,
     # Whisper-model; large-v3-turbo draait snel genoeg op een NVIDIA-GPU.
@@ -49,6 +51,7 @@ if ($StartPage) { $Arguments += "--start-page" }
 if ($Kerst) { $Arguments += "--kerst" }
 if ($Receivers -gt 1) { $Arguments += @("--receivers", "$Receivers") }
 foreach ($Mic in $ExtraMic) { if ($Mic) { $Arguments += @("--extra-mic", $Mic) } }
+if ($TafelMic -and -not ($Demo -or $DemoMic)) { $Arguments += @("--table-mic", $TafelMic) }
 if ($Tablet) { $Arguments += "--tablet" }
 if ($Engine) { $Arguments += @("--engine", $Engine) }
 if ($Demo) {

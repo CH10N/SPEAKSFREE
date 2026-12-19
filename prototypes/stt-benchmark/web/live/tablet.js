@@ -82,7 +82,8 @@ function groupTurns(messages, partials) {
   for (const message of messages) {
     const last = turns[turns.length - 1];
     const line = { text: message.display_text || message.text, live: false };
-    if (last && last.channel === message.channel) last.lines.push(line);
+    // Table-mic lines can carry different names (recognised voices): group by name too.
+    if (last && last.channel === message.channel && last.speaker === message.speaker) last.lines.push(line);
     else turns.push({ key: `${message.channel}:${message.id}`, channel: message.channel, speaker: message.speaker, color: message.color, lines: [line] });
   }
   for (const partial of partials) {

@@ -24,6 +24,8 @@ param(
     [switch]$Kerst,
     [int]$Receivers = 1,
     [string[]]$ExtraMic,
+    # Optionele tafelmicrofoon in het midden, bv. "HyperX". Niet gevonden = gewoon zonder.
+    [string]$TafelMic,
     # Geen browser openen (tests).
     [switch]$NoBrowser,
     # Alleen voor tests: stop na zoveel herstarts (0 = nooit stoppen).
@@ -83,6 +85,10 @@ if ($Kerst) { $Arguments.Kerst = $true }
 if ($NoBrowser) { $Arguments.NoBrowser = $true }
 if ($Receivers -gt 1) { $Arguments.Receivers = $Receivers }
 if ($ExtraMic) { $Arguments.ExtraMic = $ExtraMic }
+if ($TafelMic) {
+    $Arguments.TafelMic = $TafelMic
+    Write-Host "  Tafelmicrofoon: $TafelMic (vult aan wat de zenders missen)" -ForegroundColor Green
+}
 
 $Runner = Join-Path $PSScriptRoot "run-dji-live.ps1"
 $Restarts = 0

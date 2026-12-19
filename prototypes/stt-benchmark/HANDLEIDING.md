@@ -73,6 +73,31 @@ voor de volgende keer. Andere zender gekregen? Klik op **Opnieuw**.
 Aan- of uitzetten: in het Gespreksscherm onder **Instellingen** →
 **Stemafdrukken**. Zonder geleerde stem werkt alles gewoon zoals eerst.
 
+## Meer mensen dan zenders: zender delen en de tafelmicrofoon
+
+**Zender delen.** Twee mensen die naast elkaar zitten kunnen één zender delen.
+Klip hem dan tussen hen in (bv. aan de stoelleuning of op tafel, tussen de
+twee borden). Leer daarna bij die zender **beide stemmen**: *Stem leren* voor
+de eerste, *+ 2e stem* voor de tweede. De laptop zet dan per zin de juiste
+naam erboven. Geef de zender in het naamvak een naam als "Pa/Ma".
+
+**Tafelmicrofoon (optioneel).** Een extra microfoon midden op tafel hoort
+iedereen, ook wie geen zender heeft. Van die microfoon verschijnt alleen wat
+géén zender al liet zien, onder de naam **Tafel**. Valt een zender weg (leeg,
+uit bereik), dan komt die persoon via de tafel door, en als zijn stem geleerd
+is staat de naam erbij, bv. "Opa (tafel)".
+
+- Welke microfoon: liefst een **rondom-microfoon** (omni) of een
+  vergader-speakerphone (bv. Jabra Speak of Anker PowerConf). Thuis kan de
+  **webcam** midden op tafel ook. Een headset-microfoon (zoals de HyperX
+  Cloud) is gericht op één mond en werkt slecht als tafelmicrofoon.
+- Starten: maak eenmalig een snelkoppeling met de naam van de microfoon,
+  bijvoorbeeld voor de webcam (in PowerShell, in de map van de app):
+  `scripts\maak-snelkoppeling.ps1 -Kerst -TafelMic "WebCamera@+10"`
+  (`@+10` maakt een zachte microfoon 10 dB luider).
+- Zit de tafelmicrofoon er niet in, dan start alles gewoon zonder; op de
+  laptop staat dan een melding.
+
 ## Wat oma ziet
 
 - Alleen de laatste paar zinnen, heel groot.

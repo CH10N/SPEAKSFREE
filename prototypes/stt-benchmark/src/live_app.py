@@ -34,6 +34,7 @@ from .crosstalk import (
 )
 from .hallucinations import remove_hallucinations
 from .voiceprint import VoiceprintFilter
+from .table_mic import TABLE_COLOR, TABLE_NAME, TableMic
 from .anchoring import StableLine
 from .engines import create_engine
 from .paths import PROJECT_ROOT, load_json, project_path
@@ -328,6 +329,7 @@ class DjiLiveService:
         speaker_names: list[str] | None = None,
         receivers: int = 1,
         extra_mics: list[str] | None = None,
+        table_mic: str | None = None,
     ) -> None:
         try:
             import sounddevice as sd
@@ -342,6 +344,10 @@ class DjiLiveService:
         # More than one device: e.g. two DJI receivers for 6-8 mics, or extra USB mics.
         self.receivers = max(1, min(4, int(receivers)))
         self.extra_mics = list(extra_mics or [])
+        # Optional table microphone (always the last channel). None = no table.
+        self.table_mic_spec = (table_mic or "").strip() or None
+        self.table: TableMic | None = None
+        self.table_mic_error: str | None = None
         self.devices: list[dict[str, Any]] = []
         self.max_channels = max(1, min(MAX_CHANNELS, int(max_channels)))
         if demo is not None:
@@ -505,6 +511,9 @@ class DjiLiveService:
                 }
             )
         del self.speakers[self.channels:]
+        table = getattr(self, "table", None)
+        if table is not None and table.channel < len(self.speakers):
+            self.speakers[table.channel] = {"name": TABLE_NAME, "color": TABLE_COLOR}
 
     def _init_demo_device(self, demo: dict[str, Any]) -> None:
         from .demo_capture import find_mic
@@ -618,7 +627,7 @@ class DjiLiveService:
                         overlap=bool(self.demo.get("overlap")),
                         speakers=self.input_channels,
                     )
-                elif self.receivers > 1 or self.extra_mics:
+                elif self.receivers > 1 or self.extra_mics or self.table_mic_spec:
                     capture = self._hardware_multi_capture()
                 else:
                     capture = RawWasapiCapture(
@@ -628,6 +637,7 @@ class DjiLiveService:
                     )
                 metadata = capture.start()
                 self.stream = capture
+                self._setup_table(capture, metadata)
                 devices = getattr(capture, "devices", None)
                 self.devices = devices() if callable(devices) else []
                 if (
@@ -652,7 +662,7 @@ class DjiLiveService:
                     self.input_levels = [0.0 for _ in range(self.input_channels)]
                     self.input_peaks = [0.0 for _ in range(self.input_channels)]
                     self.channel_active = [False for _ in range(self.channels)]
-                    self._sync_speakers()
+                self._sync_speakers()
                 self.running = True
                 self.want_running = True
                 self.audio_error = None
@@ -700,7 +710,45 @@ class DjiLiveService:
                 ),
                 gain,
             ))
+        self._table_source_name = None
+        if self.table_mic_spec:
+            # Optional: a missing table mic never stops the app.
+            try:
+                name, gain = parse_extra_mic(self.table_mic_spec)
+                index, found_name, _rate = find_mic(name)
+                factories.append((
+                    found_name,
+                    lambda on_block, on_error, index=index: SoundDeviceCapture(
+                        on_block=on_block, on_error=on_error, device=index,
+                    ),
+                    gain,
+                ))
+                self._table_source_name = found_name
+                self.table_mic_error = None
+            except Exception as exc:
+                self.table_mic_error = f"Tafelmicrofoon niet gevonden ({self.table_mic_spec}): {exc}"
         return MultiCapture(factories, on_block=self._raw_callback, on_error=self._raw_error)
+
+    def _setup_table(self, capture, metadata) -> None:
+        """The table mic, when present, is the last channel of the input."""
+        has_table = bool(getattr(self, "_table_source_name", None)) and self.demo is None
+        if getattr(self, "demo_table", False):
+            has_table = True
+        if not has_table:
+            self.table = None
+            return
+        channel = min(self.max_channels, metadata.channels) - 1
+        if self.table is None or self.table.channel != channel:
+            self.table = TableMic(channel, metadata.sample_rate)
+
+    def is_table(self, channel: int) -> bool:
+        table = getattr(self, "table", None)
+        return table is not None and channel == table.channel
+
+    def _personal_channels(self) -> int:
+        """Number of personal (DJI / clip-on) channels: all but the table."""
+        table = getattr(self, "table", None)
+        return self.channels - 1 if table is not None and table.channel == self.channels - 1 else self.channels
 
     def _demo_multi_capture(self):
         """Test without hardware: several demo 'receivers' side by side."""
@@ -904,7 +952,9 @@ class DjiLiveService:
                     self.peaks[index] = peak
                     self.segmenters[index].configure(
                         self.noise_margin_db,
-                        self.minimum_voice_dbfs,
+                        # A table mic hears everyone from afar: much quieter than
+                        # a clip-on mic, so only its own room noise sets the bar.
+                        -55.0 if self.is_table(index) else self.minimum_voice_dbfs,
                         self.silence_ms,
                     )
                 was_active = self.segmenters[index].active
@@ -934,18 +984,26 @@ class DjiLiveService:
             self._update_correlation(block)
 
     def _remove_bleed(self, block: np.ndarray) -> np.ndarray:
-        """Return the block with other speakers' voices muted per microphone."""
-        if not self.crosstalk_enabled or self.channels < 2:
+        """Return the block with other speakers' voices muted per microphone.
+
+        The table mic hears everyone equally, so it is not one of the "others"
+        and is passed through untouched.
+        """
+        personal = self._personal_channels()
+        if not self.crosstalk_enabled or personal < 2:
             return block
         gate = getattr(self, "bleed_gate", None)
         if (
             gate is None
-            or gate.channels != self.channels
+            or gate.channels != personal
             or gate.sample_rate != self.sample_rate
         ):
-            gate = BleedGate(self.channels, self.sample_rate)
+            gate = BleedGate(personal, self.sample_rate)
             self.bleed_gate = gate
-        return gate.process(block[:, : self.channels])
+        cleaned = gate.process(block[:, :personal])
+        if personal == self.channels:
+            return cleaned
+        return np.concatenate([cleaned, block[:, personal : self.channels]], axis=1)
 
     def _track_segment_serial(
         self,
@@ -995,7 +1053,10 @@ class DjiLiveService:
         for index in range(count):
             tracker = self.energy_trackers[index]
             if speaking[index]:
-                others = [other for other in range(count) if other != index]
+                others = [
+                    other for other in range(count)
+                    if other != index and not self.is_table(other)
+                ]
                 other_rms = max((input_levels[other] for other in others), default=0.0)
                 other_active = any(speaking[other] for other in others)
                 # Own level after the bleed gate, the others as recorded.
@@ -1038,6 +1099,7 @@ class DjiLiveService:
         temporary_root = project_path("results/tmp/live")
         temporary_root.mkdir(parents=True, exist_ok=True)
         while not self.stop_event.is_set():
+            self._run_ready_table(temporary_root)
             try:
                 utterance = self.inference_queue.get(timeout=0.05)
             except queue.Empty:
@@ -1048,12 +1110,61 @@ class DjiLiveService:
                     if job is not None:
                         self._run_partial(temporary_root, *job)
                 continue
+            if self.is_table(utterance.channel):
+                # Wait until the DJI sentences of the same moment are done.
+                self.table.park(utterance)
+                with self.lock:
+                    self.pending_serials.discard((utterance.channel, utterance.serial))
+                continue
             try:
                 self._run_final(temporary_root, utterance)
             finally:
                 with self.lock:
                     self.pending_serials.discard((utterance.channel, utterance.serial))
                     self._drop_partial(utterance.channel, utterance.serial)
+
+    def _run_ready_table(self, temporary_root: Path) -> None:
+        table = getattr(self, "table", None)
+        if table is None or not table.waiting:
+            return
+        with self.lock:
+            busy = any(
+                segmenter.active
+                for index, segmenter in enumerate(self.segmenters)
+                if not self.is_table(index)
+            ) or any(not self.is_table(channel) for channel, _serial in self.pending_serials)
+        busy = busy or not self.inference_queue.empty()
+        for utterance in table.ready(busy):
+            self._run_table_final(temporary_root, utterance)
+
+    def _run_table_final(self, temporary_root: Path, utterance: CompletedUtterance) -> None:
+        """Table mic: only what no personal mic showed; named by voice if known."""
+        cleaned = self.table.filter(utterance.started_at, utterance.samples)
+        if cleaned is None:
+            return
+        started = time.perf_counter()
+        try:
+            raw, text = self._transcribe(temporary_root, cleaned)
+            with self.lock:
+                self.model_error = None
+        except Exception as exc:
+            with self.lock:
+                self.model_error = f"{type(exc).__name__}: {exc}"
+            return
+        if not text:
+            return
+        speaker = None
+        voiceprints = getattr(self, "voiceprints", None)
+        if voiceprints is not None:
+            found = voiceprints.identify(cleaned)
+            if found is not None:
+                channel, name = found
+                with self.lock:
+                    color = self.speakers[channel]["color"]
+                    name = name or self.speakers[channel]["name"]
+                speaker = {"name": f"{name} (tafel)", "color": color}
+                self.table.named += 1
+        self._publish(utterance, text, raw, time.perf_counter() - started, speaker=speaker)
 
     def _partial_loop(self) -> None:
         temporary_root = project_path("results/tmp/live")
@@ -1140,8 +1251,29 @@ class DjiLiveService:
                 raw, text = early
             with self.lock:
                 self.model_error = None
+            speaker = None
+            name = self.voiceprints.speaker_name(utterance.channel, decision.voice)
+            if name:
+                # A couple sharing one transmitter: show who of the two it was.
+                with self.lock:
+                    speaker = {"name": name, "color": self.speakers[utterance.channel]["color"]}
+            elif decision.voice is not None and decision.voice.verdict == "other":
+                # Someone else's voice, kept because no other mic heard it (their
+                # transmitter dropped out): show it under their own name.
+                found = self.voiceprints.identify(
+                    decision.samples if decision.samples is not None else utterance.samples
+                )
+                if found is not None:
+                    channel, who = found
+                    with self.lock:
+                        speaker = {
+                            "name": who or self.speakers[channel]["name"],
+                            "color": self.speakers[channel]["color"],
+                        }
             if text:
-                self._publish(utterance, text, raw, time.perf_counter() - started)
+                self._publish(
+                    utterance, text, raw, time.perf_counter() - started, speaker=speaker
+                )
         except Exception as exc:
             with self.lock:
                 self.model_error = f"{type(exc).__name__}: {exc}"
@@ -1157,7 +1289,7 @@ class DjiLiveService:
             step_frames = int(self.sample_rate * self.partial_step_seconds)
             best: tuple[int, int] | None = None
             for index, segmenter in enumerate(self.segmenters):
-                if not segmenter.active:
+                if not segmenter.active or self.is_table(index):
                     continue
                 frames = segmenter.active_frames
                 new_frames = frames - self.partial_frames.get(index, 0)
@@ -1240,9 +1372,13 @@ class DjiLiveService:
         text: str,
         raw: str,
         processing: float,
+        speaker: dict[str, str] | None = None,
     ) -> None:
         """Show the text, unless a louder channel already showed the same words."""
         own_dbfs = utterance.energy.own_dbfs if utterance.energy else -140.0
+        table_line = self.is_table(utterance.channel)
+        if table_line:
+            own_dbfs = -140.0  # a personal mic always wins a duplicate
         with self.lock:
             # Tablet text keeps the words that were already locked on screen.
             line = self.stable_lines.pop((utterance.channel, utterance.serial), None)
@@ -1282,7 +1418,12 @@ class DjiLiveService:
                 utterance.duration_seconds,
                 processing,
                 display=display,
+                speaker=speaker,
             )
+            if table_line:
+                self.messages[-1]["table"] = True
+            elif getattr(self, "table", None) is not None:
+                self.table.remember_shown(utterance.started_at, utterance.completed_at)
             self.deduplicator.remember(
                 message_id,
                 utterance.channel,
@@ -1300,9 +1441,10 @@ class DjiLiveService:
         duration: float,
         processing: float,
         display: str | None = None,
+        speaker: dict[str, str] | None = None,
     ) -> int:
         with self.lock:
-            speaker = self.speakers[channel]
+            speaker = speaker or self.speakers[channel]
             message = {
                 "id": self.next_message_id,
                 "channel": channel + 1,
@@ -1350,17 +1492,27 @@ class DjiLiveService:
             for index, incoming in enumerate(payload.get("speakers", [])):
                 if index >= len(self.speakers):
                     break
+                if self.is_table(index):
+                    continue
                 name = str(incoming.get("name", "")).strip()
                 if name:
                     self.speakers[index]["name"] = name[:40]
             if payload.get("speakers"):
-                save_speaker_names([speaker["name"] for speaker in self.speakers])
+                names = [speaker["name"] for speaker in self.speakers]
+                if self.table is not None and self.table.channel < len(names):
+                    saved = self.saved_names
+                    names[self.table.channel] = (
+                        saved[self.table.channel] if self.table.channel < len(saved) else ""
+                    )
+                save_speaker_names(names)
 
     def voiceprint_action(self, payload: dict[str, Any]) -> None:
         """Enroll (or add a second voice), cancel or forget, per transmitter."""
         channel = int(payload.get("channel", -1))
         if not 0 <= channel < self.channels:
             raise ValueError("Onbekende zender")
+        if self.is_table(channel):
+            raise ValueError("De tafelmicrofoon leert geen stem; hij herkent de geleerde stemmen")
         action = payload.get("action")
         if action == "enroll":
             with self.lock:
@@ -1417,6 +1569,7 @@ class DjiLiveService:
                         "calibration_progress": round(
                             segmenter.calibration_progress, 3
                         ),
+                        "table": self.is_table(index),
                         "no_signal": bool(
                             self.running
                             and index < len(self.last_signal_at)
@@ -1480,6 +1633,11 @@ class DjiLiveService:
                     "crosstalk_margin_db": self.crosstalk_margin_db,
                 },
                 "voiceprint": self.voiceprints.status(self.channels),
+                "table_mic": (
+                    dict(self.table.status(), name=getattr(self, "_table_source_name", None) or TABLE_NAME)
+                    if self.table is not None
+                    else {"error": self.table_mic_error} if self.table_mic_error else None
+                ),
                 "crosstalk": {
                     "dropped_audio": self.crosstalk_dropped_audio,
                     "dropped_text": self.crosstalk_dropped_text,
@@ -1630,6 +1788,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=1,
         help="Aantal DJI-ontvangers tegelijk (2 = tot 8 zenders)",
+    )
+    parser.add_argument(
+        "--table-mic",
+        metavar="NAAM[@DB]",
+        help="Optionele tafelmicrofoon in het midden (deel van de naam, bv. \"HyperX\" of \"Jabra\"). "
+        "Vult aan wat geen zender oppikt; niet gevonden = gewoon zonder.",
     )
     parser.add_argument(
         "--extra-mic",
@@ -1869,6 +2033,7 @@ def main(argv: list[str] | None = None) -> int:
             speaker_names=[name for name in (args.names or "").split(",")] if args.names else None,
             receivers=args.receivers,
             extra_mics=args.extra_mic,
+            table_mic=args.table_mic,
         )
     except RuntimeError as exc:
         # Usually: the DJI receiver is not plugged in (yet). The one-click

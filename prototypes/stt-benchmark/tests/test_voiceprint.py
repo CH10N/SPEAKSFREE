@@ -132,3 +132,17 @@ def test_store_round_trip(tmp_path):
     assert len(again.prints[1]) == 2 and again.names[1] == ["Pa", "Ma"]
     again.forget(1)
     assert not VoiceprintFilter(SAMPLE_RATE, store_path=path).prints
+
+
+def test_shared_mic_names_the_partner_who_spoke():
+    vf = VoiceprintFilter(SAMPLE_RATE, embedder_factory=FakeEmbedder, store_path=None)
+    vf.enroll_samples(0, voice(0.1, 10.0), "Pa")
+    vf.enroll_samples(0, voice(0.3, 10.0), "Ma", add=True)
+    vf.enroll_samples(1, voice(0.2, 10.0), "Opa")
+    decision = vf.judge(0, voice(0.3, 2.0), False, 0.0)
+    assert decision.keep and vf.speaker_name(0, decision.voice) == "Ma"
+    decision = vf.judge(0, voice(0.1, 2.0), False, 0.0)
+    assert vf.speaker_name(0, decision.voice) == "Pa"
+    # Table mic: who is this?
+    assert vf.identify(voice(0.2, 2.0)) == (1, "Opa")
+    assert vf.identify(voice(0.0, 2.0)) is None

@@ -1,7 +1,12 @@
 ﻿# Zet een snelkoppeling "Oma ondertitels" op het bureaublad.
 # Eén keer uitvoeren; daarna is dubbelklikken op de snelkoppeling genoeg.
 [CmdletBinding()]
-param([switch]$Demo, [switch]$Kerst)
+param(
+    [switch]$Demo,
+    [switch]$Kerst,
+    # Optionele tafelmicrofoon in het midden, bv. "HyperX".
+    [string]$TafelMic
+)
 
 $ErrorActionPreference = "Stop"
 $Script = Join-Path $PSScriptRoot "oma-ondertitels.ps1"
@@ -15,6 +20,7 @@ $Shortcut.TargetPath = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.
 $Extra = ""
 if ($Demo) { $Extra += " -Demo" }
 if ($Kerst) { $Extra += " -Kerst" }
+if ($TafelMic) { $Extra += " -TafelMic `"$TafelMic`"" }
 $Shortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$Script`"$Extra"
 $Shortcut.WorkingDirectory = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Shortcut.IconLocation = Join-Path $env:SystemRoot "System32\imageres.dll,190"

@@ -142,7 +142,7 @@ function buildSpeakerCards(channels) {
         <label for="speakerName${channel.number}">Zender ${channel.number}</label>
         <span class="listening-pill">Stil</span>
       </div>
-      <input id="speakerName${channel.number}" class="speaker-name" maxlength="40"
+      <input id="speakerName${channel.number}" class="speaker-name" maxlength="40" ${channel.table ? "readonly" : ""}
         value="${escapeText(channel.speaker)}" aria-label="Naam van spreker ${channel.number}" />
       <div class="meter-track" aria-label="Geluidsniveau zender ${channel.number}">
         <div class="meter-fill"></div>
@@ -224,6 +224,7 @@ function renderStatus(status) {
   if (status.stream_status) warnings.push(`Audio: ${status.stream_status}`);
   if (status.audio_error) warnings.push(`Microfoon: ${status.audio_error}`);
   if (status.model_error) warnings.push(`Transcriptie: ${status.model_error}`);
+  if (status.table_mic && status.table_mic.error) warnings.push(`${status.table_mic.error}. De app werkt gewoon door zonder.`);
   elements.warning.textContent = warnings.join(' ');
   elements.warning.classList.toggle('hidden', warnings.length === 0);
   renderMessages(status.messages);
@@ -339,6 +340,12 @@ function renderVoices(status) {
   vp.channels.forEach((info, index) => {
     const row = elements.voices[index];
     if (!row) return;
+    if (status.channels[index] && status.channels[index].table) {
+      const tm = status.table_mic || {};
+      const html = `<span class="voice-state">Tafelmicrofoon: toont alleen wat geen zender had (${tm.kept || 0} zinnen, ${tm.named || 0} met naam via stem).</span>`;
+      if (voiceKeys[index] !== html) { voiceKeys[index] = html; row.innerHTML = html; }
+      return;
+    }
     let html;
     if (info.enroll_state === 'luistert') {
       const seconds = Math.round(info.enroll_progress * 10);

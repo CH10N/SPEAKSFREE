@@ -114,6 +114,9 @@ class VoiceCheck:
     other_channel: int | None = None
     other_score: float | None = None
     keep_mask: np.ndarray | None = None
+    # Welke van de (hooguit 2) eigen stemmen het best past, en met hoeveel verschil.
+    own_index: int | None = None
+    own_margin: float | None = None
 
 
 @dataclass
@@ -154,7 +157,11 @@ def decide(
     own_voices = prints.get(channel) or []
     if not own_voices:
         return VoiceCheck("skip", "niet ingeschreven")
-    own_score = max(cosine(fragment, voice) for voice in own_voices)
+    own_scores = [cosine(fragment, voice) for voice in own_voices]
+    own_index = int(np.argmax(own_scores))
+    own_score = own_scores[own_index]
+    ordered = sorted(own_scores, reverse=True)
+    own_margin = ordered[0] - ordered[1] if len(ordered) > 1 else None
     other_channel, other_score = None, None
     for other, voices in prints.items():
         if other == channel:
@@ -163,7 +170,10 @@ def decide(
             score = cosine(fragment, voice)
             if other_score is None or score > other_score:
                 other_channel, other_score = other, score
-    check = VoiceCheck("own", "eigen stem", own_score, other_channel, other_score)
+    check = VoiceCheck(
+        "own", "eigen stem", own_score, other_channel, other_score,
+        own_index=own_index, own_margin=own_margin,
+    )
     beaten = other_score is not None and other_score >= own_score + settings.margin
     if beaten and other_score >= settings.reject:
         check.verdict, check.reason = "other", "stem van een ander"
@@ -542,6 +552,51 @@ class VoiceprintFilter:
             self.checked += 1
             self.last_checks[channel] = result
         return result
+
+    def speaker_name(self, channel: int, voice: VoiceCheck | None) -> str | None:
+        """Bij een gedeelde zender: de naam van wie het was, als dat duidelijk is."""
+        if voice is None or voice.verdict not in ("own", "mixed"):
+            return None
+        if voice.own_index is None or voice.own_margin is None:
+            return None
+        if voice.own_margin < self.settings.margin:
+            return None
+        with self.lock:
+            names = self.names.get(channel) or []
+        if len(names) < 2 or not names[voice.own_index]:
+            return None
+        return names[voice.own_index]
+
+    def identify(self, samples: np.ndarray) -> tuple[int, str] | None:
+        """Wie is dit? Voor de tafelmicrofoon: (zender, naam) van de best passende
+        geleerde stem, alleen als die duidelijk past en duidelijk beter dan de
+        rest. Anders None (dan blijft het gewoon "Tafel")."""
+        with self.lock:
+            if not self.enabled or not self.prints:
+                return None
+            prints = {key: list(value) for key, value in self.prints.items()}
+            names = {key: list(value) for key, value in self.names.items()}
+            settings = self.settings
+        if np.asarray(samples).reshape(-1).size / self.sample_rate < 1.0:
+            return None
+        embedder = self.embedder()
+        if embedder is None:
+            return None
+        try:
+            fragment = embedder.embed(self._to_16k(samples))
+        except Exception:
+            return None
+        scored = []
+        for channel, voices in prints.items():
+            for index, voice in enumerate(voices):
+                name = (names.get(channel) or [""] * len(voices))[index]
+                scored.append((cosine(fragment, voice), channel, name))
+        scored.sort(reverse=True)
+        best, channel, name = scored[0]
+        runner_up = scored[1][0] if len(scored) > 1 else -1.0
+        if best >= settings.accept and best - runner_up >= settings.margin:
+            return channel, name
+        return None
 
     def judge(
         self,
