@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
@@ -32,6 +33,7 @@ from .crosstalk import (
     is_audio_bleed,
 )
 from .hallucinations import remove_hallucinations
+from .voiceprint import VoiceprintFilter
 from .anchoring import StableLine
 from .engines import create_engine
 from .paths import PROJECT_ROOT, load_json, project_path
@@ -388,6 +390,10 @@ class DjiLiveService:
         self.crosstalk_dropped_text = 0
         self.energy_trackers: list[SegmentEnergyTracker] = []
         self.deduplicator = TranscriptDeduplicator()
+        # Voice fingerprints: per mic, text only when the voice fits its owner.
+        # Does nothing for a mic until someone enrolled on it.
+        self.voiceprints = VoiceprintFilter(self.sample_rate)
+        self.voice_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voiceprint")
         # Live words: grey text of the sentence that is still being spoken.
         self.live_words = True
         self.partial_min_seconds = 0.8
@@ -847,6 +853,7 @@ class DjiLiveService:
             self.demo_recorder.close()
             self.demo_recorder = None
         self.stop_event.set()
+        self.voice_pool.shutdown(wait=False, cancel_futures=True)
         for engine in (self.engine, self.partial_engine):
             close = getattr(engine, "close", None)
             if close is not None:
@@ -908,6 +915,13 @@ class DjiLiveService:
                         index, was_active, self.segmenters[index].active, utterance
                     )
                 completed.append(utterance)
+                if getattr(self, "voiceprints", None) and self.voiceprints.is_enrolling(index):
+                    # Enrollment: only speech where this mic is clearly the loudest.
+                    others = [clean_levels[o] for o in range(self.channels) if o != index]
+                    loudest = self.segmenters[index].active and rms >= 1.4 * max(
+                        others, default=0.0
+                    )
+                    self.voiceprints.feed_enrollment(index, mono, loudest)
             self._track_segment_energy(
                 block.shape[0], input_levels, completed, clean_levels
             )
@@ -1070,7 +1084,11 @@ class DjiLiveService:
         with self.lock:
             crosstalk_enabled = self.crosstalk_enabled
             crosstalk_margin_db = self.crosstalk_margin_db
-        if crosstalk_enabled and is_audio_bleed(utterance.energy, crosstalk_margin_db):
+        bleed = crosstalk_enabled and is_audio_bleed(utterance.energy, crosstalk_margin_db)
+        if self._voice_active(utterance.channel):
+            self._run_final_with_voice(temporary_root, utterance, bleed)
+            return
+        if bleed:
             # Neighbour's voice on this mic: the louder channel carries it.
             with self.lock:
                 self.crosstalk_dropped_audio += 1
@@ -1080,6 +1098,48 @@ class DjiLiveService:
             raw, text = self._transcribe(temporary_root, utterance.samples)
             with self.lock:
                 self.model_error = None  # working again after a restart
+            if text:
+                self._publish(utterance, text, raw, time.perf_counter() - started)
+        except Exception as exc:
+            with self.lock:
+                self.model_error = f"{type(exc).__name__}: {exc}"
+
+    def _voice_active(self, channel: int) -> bool:
+        voiceprints = getattr(self, "voiceprints", None)
+        return voiceprints is not None and voiceprints.active_for(channel)
+
+    def _run_final_with_voice(
+        self, temporary_root: Path, utterance: CompletedUtterance, bleed: bool
+    ) -> None:
+        """Voice fingerprint and loudness decide together (see voiceprint.fuse).
+
+        When loudness finds nothing wrong, Whisper already runs while the voice is
+        checked, so a sentence that is kept costs no extra time. Only a sentence
+        in which the neighbour's part gets muted is transcribed a second time.
+        """
+        advantage = utterance.energy.advantage_db if utterance.energy else None
+        started = time.perf_counter()
+        try:
+            verdict = self.voice_pool.submit(
+                self.voiceprints.judge, utterance.channel, utterance.samples, bleed, advantage
+            )
+            early = None
+            if not bleed:
+                early = self._transcribe(temporary_root, utterance.samples)
+            decision = verdict.result()
+            if not decision.keep:
+                with self.lock:
+                    self.crosstalk_dropped_audio += 1
+                return
+            if decision.samples is not None or early is None:
+                raw, text = self._transcribe(
+                    temporary_root,
+                    decision.samples if decision.samples is not None else utterance.samples,
+                )
+            else:
+                raw, text = early
+            with self.lock:
+                self.model_error = None
             if text:
                 self._publish(utterance, text, raw, time.perf_counter() - started)
         except Exception as exc:
@@ -1131,6 +1191,19 @@ class DjiLiveService:
         samples: np.ndarray,
         engine=None,
     ) -> None:
+        if self._voice_active(channel):
+            with self.lock:
+                tracker = (
+                    self.energy_trackers[channel]
+                    if channel < len(self.energy_trackers)
+                    else None
+                )
+                advantage = tracker.snapshot().advantage_db if tracker else None
+            if not self.voiceprints.live_verdict(channel, serial, samples, advantage):
+                # The last 1.5 s is someone else's voice: no grey words for it.
+                with self.lock:
+                    self._drop_partial(channel, serial)
+                return
         try:
             if engine is None:
                 _raw, text = self._transcribe(temporary_root, samples)
@@ -1268,6 +1341,8 @@ class DjiLiveService:
                     self.partials.clear()
             if "crosstalk_enabled" in payload:
                 self.crosstalk_enabled = bool(payload["crosstalk_enabled"])
+            if "voiceprint_enabled" in payload:
+                self.voiceprints.set_enabled(bool(payload["voiceprint_enabled"]))
             if "crosstalk_margin_db" in payload:
                 self.crosstalk_margin_db = max(
                     3.0, min(20.0, float(payload["crosstalk_margin_db"]))
@@ -1280,6 +1355,25 @@ class DjiLiveService:
                     self.speakers[index]["name"] = name[:40]
             if payload.get("speakers"):
                 save_speaker_names([speaker["name"] for speaker in self.speakers])
+
+    def voiceprint_action(self, payload: dict[str, Any]) -> None:
+        """Enroll (or add a second voice), cancel or forget, per transmitter."""
+        channel = int(payload.get("channel", -1))
+        if not 0 <= channel < self.channels:
+            raise ValueError("Onbekende zender")
+        action = payload.get("action")
+        if action == "enroll":
+            with self.lock:
+                name = self.speakers[channel]["name"]
+            self.voiceprints.start_enrollment(
+                channel, str(payload.get("name") or name)[:40], add=bool(payload.get("add"))
+            )
+        elif action == "cancel":
+            self.voiceprints.cancel_enrollment(channel)
+        elif action == "forget":
+            self.voiceprints.forget(channel)
+        else:
+            raise ValueError("Onbekende opdracht")
 
     def recalibrate(self) -> None:
         """Measure each transmitter's room noise again for three seconds."""
@@ -1381,9 +1475,11 @@ class DjiLiveService:
                     "start_hold_ms": 120,
                     "hysteresis_db": 6.0,
                     "crosstalk_enabled": self.crosstalk_enabled,
+                    "voiceprint_enabled": self.voiceprints.enabled,
                     "live_words": self.live_words,
                     "crosstalk_margin_db": self.crosstalk_margin_db,
                 },
+                "voiceprint": self.voiceprints.status(self.channels),
                 "crosstalk": {
                     "dropped_audio": self.crosstalk_dropped_audio,
                     "dropped_text": self.crosstalk_dropped_text,
@@ -1505,6 +1601,8 @@ class LiveRequestHandler(BaseHTTPRequestHandler):
                 self.service.recalibrate()
             elif path == "/api/config":
                 self.service.configure(self._read_json())
+            elif path == "/api/voiceprint":
+                self.service.voiceprint_action(self._read_json())
             else:
                 self._json({"ok": False, "error": "Onbekende route"}, 404)
                 return

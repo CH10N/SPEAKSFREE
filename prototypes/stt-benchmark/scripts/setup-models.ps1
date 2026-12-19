@@ -130,6 +130,14 @@ if (Test-Path -LiteralPath $RuntimeTemp) {
 }
 Add-ArtifactRecord -Name "whisper.cpp-runtime" -Url $Runtime.runtime_url -Path $RuntimeArchive -Version $Runtime.runtime_release -License "MIT" -UpstreamCommit $Runtime.runtime_commit
 
+# Stemafdrukken: klein sprekermodel (WeSpeaker ResNet34, ONNX) voor src/voiceprint.py.
+$SpeakerDir = Join-Path $ModelsDir "speaker"
+New-Item -ItemType Directory -Force -Path $SpeakerDir | Out-Null
+$SpeakerUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"
+$SpeakerModel = Join-Path $SpeakerDir "wespeaker_en_voxceleb_resnet34_LM.onnx"
+Get-OrDownload -Url $SpeakerUrl -Destination $SpeakerModel -ExpectedSha256 "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"
+Add-ArtifactRecord -Name "speaker-wespeaker-resnet34-LM" -Url $SpeakerUrl -Path $SpeakerModel -Version "sherpa-onnx speaker-recongition-models" -License "CC-BY-4.0"
+
 if (-not (Test-Path -LiteralPath $Python)) {
     throw "Python-omgeving ontbreekt. Maak eerst .venv en installeer requirements.txt."
 }

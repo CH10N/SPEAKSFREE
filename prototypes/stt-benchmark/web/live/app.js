@@ -30,6 +30,9 @@ const elements = {
   crosstalk: document.querySelector('#crosstalkToggle'),
   crosstalkInfo: document.querySelector('#crosstalkInfo'),
   liveWords: document.querySelector('#liveWordsToggle'),
+  voiceprint: document.querySelector('#voiceprintToggle'),
+  voiceprintInfo: document.querySelector('#voiceprintInfo'),
+  voices: [],
 };
 
 let currentStatus = null;
@@ -145,6 +148,7 @@ function buildSpeakerCards(channels) {
         <div class="meter-fill"></div>
       </div>
       <div class="meter-meta"><span class="meter-db">−60 dBFS</span><span class="meter-threshold"></span></div>
+      <div class="voice-row" data-channel="${channel.number - 1}"></div>
     </article>`).join('');
   const cards = [...elements.speakerGrid.querySelectorAll('.speaker-card')];
   elements.names = cards.map((card) => card.querySelector('.speaker-name'));
@@ -152,6 +156,8 @@ function buildSpeakerCards(channels) {
   elements.db = cards.map((card) => card.querySelector('.meter-db'));
   elements.thresholds = cards.map((card) => card.querySelector('.meter-threshold'));
   elements.active = cards.map((card) => card.querySelector('.listening-pill'));
+  elements.voices = cards.map((card) => card.querySelector('.voice-row'));
+  elements.voices.forEach((row) => row.addEventListener('click', onVoiceClick));
   elements.names.forEach((input) => input.addEventListener('input', scheduleSave));
   elements.speakerGrid.classList.toggle('many', channels.length > 2);
   // Lanes in the "per speaker" view follow the new set of speakers.
@@ -193,6 +199,7 @@ function renderStatus(status) {
     elements.silenceValue.textContent = `${status.settings.silence_ms} ms`;
     elements.crosstalk.checked = status.settings.crosstalk_enabled;
     elements.liveWords.checked = status.settings.live_words;
+    if (elements.voiceprint) elements.voiceprint.checked = status.settings.voiceprint_enabled !== false;
     settingsLoaded = true;
   }
 
@@ -202,6 +209,8 @@ function renderStatus(status) {
         ? ` Nu gedempt per zender: ${status.crosstalk.muted_share.map((share) => `${Math.round(share * 100)} %`).join(' · ')}.`
         : '');
   }
+
+  renderVoices(status);
 
   const warnings = [];
   if (status.calibrating && status.running) {
@@ -253,6 +262,7 @@ function scheduleSave() {
         silence_ms: Number(elements.silence.value),
         crosstalk_enabled: elements.crosstalk.checked,
         live_words: elements.liveWords.checked,
+        voiceprint_enabled: elements.voiceprint.checked,
       });
     } catch (error) {
       elements.warning.textContent = error.message;
@@ -319,6 +329,64 @@ elements.silence.addEventListener('input', () => {
 
 elements.crosstalk.addEventListener('change', scheduleSave);
 elements.liveWords.addEventListener('change', scheduleSave);
+elements.voiceprint.addEventListener('change', scheduleSave);
+
+// Voice fingerprints: one small row per transmitter card.
+let voiceKeys = [];
+function renderVoices(status) {
+  const vp = status.voiceprint;
+  if (!vp) return;
+  vp.channels.forEach((info, index) => {
+    const row = elements.voices[index];
+    if (!row) return;
+    let html;
+    if (info.enroll_state === 'luistert') {
+      const seconds = Math.round(info.enroll_progress * 10);
+      html = `<span class="voice-state busy">Praat gewoon tegen deze microfoon… ${seconds}/10 s</span>
+        <span class="voice-bar"><i style="width:${Math.round(info.enroll_progress * 100)}%"></i></span>
+        <button class="voice-button" data-action="cancel">Stop</button>`;
+    } else if (info.enroll_state === 'rekent') {
+      html = '<span class="voice-state busy">Stem wordt geleerd…</span>';
+    } else if (info.voices > 0) {
+      const names = info.names.filter(Boolean).join(' + ') || 'eigenaar';
+      const score = info.last_score === null ? '' : ` · laatste ${info.last_verdict === 'own' || info.last_verdict === 'mixed' ? 'past' : info.last_verdict === 'doubt' ? 'twijfel' : 'andere stem'} (${info.last_score.toFixed(2)})`;
+      html = `<span class="voice-state ok" title="Gelijkenis met de geleerde stem: 1 = zelfde, 0 = anders">Stem geleerd: ${escapeText(names)}${score}</span>
+        ${info.voices < 2 ? '<button class="voice-button" data-action="enroll" data-add="1" title="Voor een stel dat één zender deelt">+ 2e stem</button>' : ''}
+        <button class="voice-button" data-action="enroll">Opnieuw</button>
+        <button class="voice-button quiet" data-action="forget">Vergeten</button>`;
+    } else {
+      html = `<span class="voice-state">${info.enroll_state === 'mislukt' ? escapeText(info.enroll_error || 'Mislukt') : 'Stem nog niet geleerd'}</span>
+        <button class="voice-button" data-action="enroll">Stem leren (10 s)</button>`;
+    }
+    if (voiceKeys[index] !== html) {
+      voiceKeys[index] = html;
+      row.innerHTML = html;
+    }
+  });
+  elements.voiceprintInfo.textContent = vp.model_error
+    ? `Stemmodel niet beschikbaar: ${vp.model_error}`
+    : `Stem gecontroleerd: ${vp.checked} zinnen · weg als andere stem: ${vp.dropped} · buurman stilgezet: ${vp.muted || 0} · gered (eigen stem, luidheid twijfelde): ${vp.rescued}.`;
+}
+
+async function onVoiceClick(event) {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const channel = Number(event.currentTarget.dataset.channel);
+  const action = button.dataset.action;
+  if (action === 'forget' && !window.confirm('Geleerde stem van deze zender vergeten?')) return;
+  try {
+    await post('/api/voiceprint', {
+      channel,
+      action,
+      add: button.dataset.add === '1',
+      name: elements.names[channel] ? elements.names[channel].value : '',
+    });
+    await refresh();
+  } catch (error) {
+    elements.warning.textContent = error.message;
+    elements.warning.classList.remove('hidden');
+  }
+}
 
 elements.viewOptions.forEach((button) => button.addEventListener('click', () => {
   const view = button.dataset.view;

@@ -12,3 +12,6 @@ num2words==0.5.14
 pytest==9.2.0
 
 segno==1.6.6
+
+# Stemafdrukken (sprekerherkenning, lokaal op de CPU).
+sherpa-onnx==2.0.4

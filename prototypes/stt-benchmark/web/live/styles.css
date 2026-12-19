@@ -163,3 +163,14 @@ a.button { display: inline-block; text-decoration: none; }
 .speaker-grid.many { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 .speaker-grid.many .speaker-card { padding: 13px; }
 .speaker-grid.many .speaker-name { font-size: clamp(1.15rem, 2.2vw, 1.5rem); margin: 6px 0 10px; }
+
+/* Stemafdrukken op de zenderkaart */
+.voice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; font-size: .84rem; color: var(--muted); }
+.voice-state { flex: 1 1 100%; }
+.voice-state.ok { color: #067647; }
+.voice-state.busy { color: #b54708; font-weight: 700; }
+.voice-bar { flex: 1 1 100%; height: 6px; border-radius: 3px; background: #f2f4f7; overflow: hidden; }
+.voice-bar i { display: block; height: 100%; background: var(--c, #2563eb); transition: width .3s; }
+.voice-button { border: 1px solid var(--border); background: #fff; border-radius: 8px; padding: 4px 9px; font: inherit; cursor: pointer; }
+.voice-button:hover { background: #f8fafc; }
+.voice-button.quiet { color: var(--muted); }

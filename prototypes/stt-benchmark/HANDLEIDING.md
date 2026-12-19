@@ -16,7 +16,7 @@ er gaat niets naar internet.
 ## Starten (5 minuten)
 
 1. **Zet de zenders aan** en klip ze op: ongeveer een hand onder de kin, op
-   de kleding. Eén zender per persoon.
+   de kleding (zie *Microfoon goed opzetten* hieronder). Eén zender per persoon.
 2. **Steek de DJI-ontvanger in de laptop.** Leg hem midden op tafel of
    ergens waar alle zenders binnen een paar meter zijn.
 3. **Dubbelklik op "Oma ondertitels"** op het bureaublad van de laptop
@@ -32,6 +32,46 @@ er gaat niets naar internet.
 
 De eerste keer vraagt Windows misschien of het programma op het netwerk mag.
 Kies dan **Privénetwerken** en **Toegang toestaan**.
+
+## Microfoon goed opzetten (het grootste verschil, en gratis)
+
+Hoe beter elk microfoontje alleen de eigen stem hoort, hoe minder tekst er bij
+de verkeerde naam verschijnt. Dit helpt meer dan welke instelling ook:
+
+- **Op de borst, een hand onder de kin**, midden op de kleding. Niet op de
+  schouder, niet op de kraag aan de kant van de buurman.
+- **Niet vasthouden en niet aanraken.** Geen sjaal, ketting of haar ertegen:
+  dat geruis wordt "spraak".
+- **Gain laag** op de DJI-ontvanger. Een lage versterking hoort vooral wie
+  vlakbij is; de buurman valt weg. Te zacht is de tekst niet meer goed: kies
+  de laagste stand waarbij je eigen stem in het Gespreksscherm nog duidelijk
+  uitslaat. Zet *automatische gain* (Adaptive gain) uit.
+- **Ruisonderdrukking aan** (noise cancelling), op de lage/basisstand. Dat
+  kan op de ontvanger of in de DJI Mimo-app, per zender of voor alle zenders
+  tegelijk. Staat standaard uit.
+- **Iets uit elkaar zitten** helpt ook: elke 20 cm extra tussen twee zenders
+  scheelt merkbaar.
+
+## Stem leren (eenmalig, 10 seconden per persoon)
+
+De laptop kan iedere stem leren herkennen. Daarna verschijnt op een microfoon
+alleen tekst die bij die stem past; wat de microfoon van de buurman opvangt,
+verdwijnt. Er wordt geen opname bewaard, alleen een rijtje getallen per stem,
+en alles blijft op de laptop.
+
+1. Open op de laptop het Gespreksscherm (onder de QR-code: "Naar de bediening
+   op deze laptop").
+2. Klik op de kaart van een zender op **Stem leren (10 s)**.
+3. De persoon met die zender praat gewoon 10 seconden, bijvoorbeeld over wat
+   er op tafel staat. De anderen zijn even stil. Het balkje loopt vol.
+4. Er staat "**Stem geleerd**". Volgende persoon.
+
+Delen twee mensen een zender (een stel), klik dan daarna op **+ 2e stem** en
+laat de tweede persoon ook 10 seconden praten. De laptop onthoudt de stemmen
+voor de volgende keer. Andere zender gekregen? Klik op **Opnieuw**.
+
+Aan- of uitzetten: in het Gespreksscherm onder **Instellingen** →
+**Stemafdrukken**. Zonder geleerde stem werkt alles gewoon zoals eerst.
 
 ## Wat oma ziet
 
@@ -76,7 +116,9 @@ de naam op elke zender.
 | Op de tablet staat "**Even geduld…**" | Even wachten. De laptop herstelt zichzelf (microfoon of spraakherkenning). Duurt het langer dan een minuut: kijk of de DJI-ontvanger nog in de laptop zit. |
 | "**Even geduld… de laptop is even niet bereikbaar**" | Zit de tablet nog op hetzelfde wifi? Is het zwarte venster op de laptop nog open? Zo niet: dubbelklik weer op "Oma ondertitels". |
 | De tekst van één persoon komt niet | Staat die zender aan en is hij opgeladen? Op de laptop staat bij die microfoon "**Geen signaal**" als de zender uit is of te ver weg. |
-| Tekst bij de verkeerde naam | Zenders verwisseld. Ruil de zenders om, of pas de namen aan op de laptop. |
+| Tekst bij de verkeerde naam | Zenders verwisseld? Ruil de zenders om, of pas de namen aan op de laptop. Hebben mensen van zender geruild, klik dan op die kaarten op **Opnieuw** (stem leren). |
+| Dezelfde zin staat twee keer, bij twee namen | De buurman komt door. Zie *Microfoon goed opzetten*, en leer de stemmen (*Stem leren*). |
+| Iemands tekst valt soms weg | Klik bij die zender op **Opnieuw** en laat de persoon 10 seconden praten zoals aan tafel (niet fluisteren of roepen). Helpt het niet, zet **Stemafdrukken** uit onder Instellingen. |
 | Er komt tekst terwijl niemand praat | Op de laptop in het Gespreksscherm onder **Instellingen** op "Opnieuw kalibreren (3 s)" klikken, terwijl iedereen even stil is. |
 | De QR-code werkt niet / de tablet vindt de laptop niet | Sommige netwerken (zoals eduroam of gast-wifi) laten apparaten niet met elkaar praten. Zet dan op je telefoon een **hotspot** aan en verbind laptop én tablet daarmee. Of op de laptop: Instellingen → Netwerk en internet → **Mobiele hotspot** aan, en verbind de tablet daarmee. Start daarna "Oma ondertitels" opnieuw. |
 | Alles hangt | Sluit het zwarte venster en dubbelklik weer op "Oma ondertitels". De tablet laadt vanzelf opnieuw. |

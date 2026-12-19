@@ -20,6 +20,8 @@ param(
     # Zonder DJI testen: de gewone pc-microfoon is spreker 1.
     [switch]$DemoMic,
     [string]$DemoFolder = "recordings\demo",
+    # Met -Demo: zoveel sprekers nabootsen (2-8), bv. 4 zoals aan de kersttafel.
+    [int]$DemoSpeakers = 0,
     # Welke pc-microfoon bij -DemoMic, bv. "HyperX". Leeg = Windows-standaardmicrofoon.
     [string]$MicDevice,
     # Namen per zender, met komma's, bv. "Chion,Pa,Ma,Opa". De app onthoudt ze.
@@ -55,6 +57,7 @@ if ($Demo) {
         throw "Geen WAV-opnamen gevonden in $Folder. Zet daar Nederlandse WAV-bestanden of gebruik alleen -DemoMic."
     }
     $Arguments += @("--demo", $Folder)
+    if ($DemoSpeakers -gt 0) { $Arguments += @("--demo-speakers", "$DemoSpeakers") }
 }
 if ($DemoMic) { $Arguments += "--demo-mic" }
 if ($Names) { $Arguments += @("--names", $Names) }

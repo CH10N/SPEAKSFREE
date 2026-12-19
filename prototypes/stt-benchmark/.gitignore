@@ -26,3 +26,6 @@ references/private/
 
 # Family names typed into the app (private, per computer)
 config/speakers.local.json
+
+# Voice fingerprints per mic (numbers only, still private)
+config/voiceprints.local.json
