@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Microfoontest tablet</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 20px; max-width: 900px; margin-inline: auto; font-size: 18px; line-height: 1.45; }
+  h1 { font-size: 1.6rem; margin: 0 0 8px; }
+  button, select { font-size: 1.1rem; padding: 12px 18px; border-radius: 10px; border: 1px solid #8886; }
+  button.primary { background: #1f6feb; color: #fff; border: none; }
+  button:disabled { opacity: .5; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 14px 0; }
+  .box { border: 1px solid #8884; border-radius: 12px; padding: 14px 16px; margin: 14px 0; }
+  .warn { border-color: #d29922; background: #d2992218; }
+  .good { border-color: #2ea043; background: #2ea04318; }
+  .bad { border-color: #f85149; background: #f8514918; }
+  .ch { display: grid; grid-template-columns: 110px 1fr 90px; gap: 10px; align-items: center; margin: 8px 0; }
+  .bar { height: 26px; background: #8882; border-radius: 6px; overflow: hidden; }
+  .fill { height: 100%; width: 0; background: #2ea043; transition: width 60ms linear; }
+  code { background: #8882; padding: 1px 6px; border-radius: 5px; word-break: break-all; }
+  #verdict { font-size: 1.25rem; font-weight: 600; }
+  small { opacity: .75; }
+</style>
+</head>
+<body>
+<h1>Microfoontest: komen de DJI-zenders los binnen op deze tablet?</h1>
+<p>Steek de DJI-ontvanger in de USB-C van de tablet, zet hem op <b>Stereo</b> (of Quadraphonic) en druk op Start.
+Praat daarna om de beurt in zender 1 en zender 2. Er wordt niets opgeslagen of verstuurd, tenzij je zelf op Opnemen drukt.</p>
+
+<div id="insecure" class="box warn" hidden>
+  <b>Chrome blokkeert de microfoon op deze pagina</b> omdat hij via gewoon http komt.
+  Eenmalig oplossen op de tablet:
+  <ol>
+    <li>Open in Chrome: <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code></li>
+    <li>Vul in het tekstvak in: <code id="origin"></code></li>
+    <li>Zet de optie op <b>Enabled</b> en druk op <b>Relaunch</b>.</li>
+    <li>Open deze pagina opnieuw.</li>
+  </ol>
+</div>
+
+<div class="row">
+  <button id="start" class="primary">Start</button>
+  <select id="device" hidden></select>
+  <button id="record" disabled>Neem 10 s op (wav)</button>
+</div>
+
+<div id="info" class="box" hidden></div>
+<div id="channels"></div>
+<div id="verdictBox" class="box" hidden><div id="verdict"></div><small id="verdictHelp"></small></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const COLORS = ["#2ea043", "#1f6feb", "#d29922", "#a371f7", "#f85149", "#3fb950", "#58a6ff", "#db61a2"];
+let ctx = null, stream = null, analysers = [], raf = 0, recorder = null;
+// Running evidence: counts of frames where one channel was clearly louder,
+// and correlation between channel 1 and 2 while someone speaks.
+let evidence = { loud: [], corr: [] };
+
+$("origin").textContent = location.origin;
+if (!window.isSecureContext || !navigator.mediaDevices) $("insecure").hidden = false;
+
+function db(rms) { return rms > 0 ? 20 * Math.log10(rms) : -120; }
+
+async function listDevices(selectedId) {
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+  const select = $("device");
+  select.replaceChildren();
+  for (const d of devices) {
+    const option = document.createElement("option");
+    option.value = d.deviceId;
+    option.textContent = d.label || "microfoon";
+    if (d.deviceId === selectedId) option.selected = true;
+    select.append(option);
+  }
+  select.hidden = devices.length < 2;
+}
+
+async function start(deviceId) {
+  stop();
+  const audio = {
+    channelCount: { ideal: 4 },
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    sampleRate: { ideal: 48000 },
+  };
+  if (deviceId) audio.deviceId = { exact: deviceId };
+  stream = await navigator.mediaDevices.getUserMedia({ audio });
+  const track = stream.getAudioTracks()[0];
+  const settings = track.getSettings();
+  await listDevices(settings.deviceId);
+
+  ctx = new AudioContext({ sampleRate: settings.sampleRate || 48000 });
+  const source = ctx.createMediaStreamSource(stream);
+  const count = Math.max(1, settings.channelCount || source.channelCount || 1);
+  source.channelCountMode = "explicit";
+  source.channelInterpretation = "discrete";
+  const splitter = ctx.createChannelSplitter(count);
+  source.connect(splitter);
+  analysers = [];
+  // Chrome only runs nodes that lead to the speakers: route through a muted gain.
+  const silent = ctx.createGain();
+  silent.gain.value = 0;
+  silent.connect(ctx.destination);
+  const list = $("channels");
+  list.replaceChildren();
+  for (let i = 0; i < count; i++) {
+    const a = ctx.createAnalyser();
+    a.fftSize = 2048;
+    splitter.connect(a, i);
+    a.connect(silent);
+    analysers.push(a);
+    const row = document.createElement("div");
+    row.className = "ch";
+    row.innerHTML = `<b>Kanaal ${i + 1}</b><div class="bar"><div class="fill" id="fill${i}"></div></div><span id="db${i}">–</span>`;
+    row.querySelector(".fill").style.background = COLORS[i % COLORS.length];
+    list.append(row);
+  }
+  evidence = { loud: new Array(count).fill(0), corr: [] };
+
+  const info = $("info");
+  info.hidden = false;
+  info.innerHTML = "";
+  const lines = [
+    ["Microfoon", track.label || "onbekend"],
+    ["Kanalen volgens Chrome", String(settings.channelCount ?? "niet gemeld")],
+    ["Kanalen die binnenkomen", String(count)],
+    ["Samplerate", `${settings.sampleRate || ctx.sampleRate} Hz`],
+    ["Ruisonderdrukking / echo uit", `${settings.noiseSuppression === false ? "ja" : "nee"} / ${settings.echoCancellation === false ? "ja" : "nee"}`],
+  ];
+  for (const [k, v] of lines) {
+    const p = document.createElement("div");
+    p.textContent = `${k}: ${v}`;
+    info.append(p);
+  }
+  $("record").disabled = false;
+  $("verdictBox").hidden = false;
+  loop();
+}
+
+function stop() {
+  cancelAnimationFrame(raf);
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  if (ctx) ctx.close();
+  stream = null; ctx = null;
+}
+
+function loop() {
+  const buffers = analysers.map((a) => {
+    const data = new Float32Array(a.fftSize);
+    a.getFloatTimeDomainData(data);
+    return data;
+  });
+  const levels = buffers.map((data) => {
+    let sum = 0;
+    for (const v of data) sum += v * v;
+    return db(Math.sqrt(sum / data.length));
+  });
+  levels.forEach((level, i) => {
+    $("fill" + i).style.width = `${Math.max(0, Math.min(100, (level + 70) * 1.6))}%`;
+    $("db" + i).textContent = `${level.toFixed(0)} dB`;
+  });
+  if (buffers.length >= 2 && Math.max(levels[0], levels[1]) > -45) {
+    const [a, b] = buffers;
+    let ab = 0, aa = 0, bb = 0;
+    for (let k = 0; k < a.length; k++) { ab += a[k] * b[k]; aa += a[k] * a[k]; bb += b[k] * b[k]; }
+    evidence.corr.push(ab / Math.sqrt(aa * bb + 1e-12));
+    if (evidence.corr.length > 400) evidence.corr.shift();
+    const sorted = [...levels].map((v, i) => [v, i]).sort((x, y) => y[0] - x[0]);
+    if (sorted[0][0] - sorted[1][0] > 10) evidence.loud[sorted[0][1]]++;
+  }
+  updateVerdict();
+  raf = requestAnimationFrame(loop);
+}
+
+function updateVerdict() {
+  const box = $("verdictBox"), text = $("verdict"), help = $("verdictHelp");
+  box.className = "box";
+  if (analysers.length < 2) {
+    box.classList.add("bad");
+    text.textContent = "Er komt maar 1 kanaal binnen: de zenders worden samengevoegd.";
+    help.textContent = "Probeer de ontvanger op Stereo of Quadraphonic te zetten en druk opnieuw op Start. Lukt het niet, dan kan deze tablet de zenders niet los ontvangen.";
+    return;
+  }
+  const corr = evidence.corr;
+  if (corr.length < 60) {
+    text.textContent = `${analysers.length} kanalen binnen. Praat nu om de beurt in zender 1 en zender 2.`;
+    help.textContent = "Na een paar zinnen verschijnt hier de uitkomst.";
+    return;
+  }
+  const avg = corr.reduce((s, v) => s + v, 0) / corr.length;
+  const separate = evidence.loud.filter((n) => n > 20).length;
+  if (avg > 0.95 && separate < 2) {
+    box.classList.add("bad");
+    text.textContent = "Kanaal 1 en 2 zijn hetzelfde geluid (dubbel mono).";
+    help.textContent = `Overeenkomst ${avg.toFixed(2)}. De tablet maakt van de zenders één signaal. Probeer Quadraphonic, of deze tablet is niet geschikt.`;
+  } else if (separate >= 2) {
+    box.classList.add("good");
+    text.textContent = `Gelukt: ${separate} zenders komen los binnen.`;
+    help.textContent = `Overeenkomst kanaal 1 en 2: ${avg.toFixed(2)} (laag is goed). Neem eventueel 10 s op en stuur het bestand door.`;
+  } else {
+    text.textContent = "Nog niet zeker. Praat afwisselend in zender 1 en zender 2.";
+    help.textContent = `Overeenkomst kanaal 1 en 2: ${avg.toFixed(2)}.`;
+  }
+}
+
+function recordWav(seconds) {
+  const count = analysers.length;
+  const node = ctx.createScriptProcessor(4096, count, count);
+  const chunks = Array.from({ length: count }, () => []);
+  const source = ctx.createMediaStreamSource(stream);
+  source.channelCountMode = "explicit";
+  source.channelInterpretation = "discrete";
+  source.channelCount = count;
+  node.channelCountMode = "explicit";
+  node.channelInterpretation = "discrete";
+  node.channelCount = count;
+  source.connect(node);
+  const mute = ctx.createGain();
+  mute.gain.value = 0;
+  node.connect(mute).connect(ctx.destination);
+  const total = Math.round(seconds * ctx.sampleRate);
+  let got = 0;
+  $("record").disabled = true;
+  $("record").textContent = "Bezig met opnemen…";
+  node.onaudioprocess = (e) => {
+    for (let c = 0; c < count; c++) chunks[c].push(new Float32Array(e.inputBuffer.getChannelData(c)));
+    got += e.inputBuffer.length;
+    if (got >= total) {
+      node.disconnect(); source.disconnect();
+      download(encodeWav(chunks, ctx.sampleRate, total));
+      $("record").disabled = false;
+      $("record").textContent = "Neem 10 s op (wav)";
+    }
+  };
+}
+
+function encodeWav(chunks, rate, frames) {
+  const count = chunks.length;
+  const flat = chunks.map((list) => {
+    const out = new Float32Array(frames);
+    let o = 0;
+    for (const part of list) { out.set(part.subarray(0, Math.min(part.length, frames - o)), o); o += part.length; if (o >= frames) break; }
+    return out;
+  });
+  const buffer = new ArrayBuffer(44 + frames * count * 2);
+  const v = new DataView(buffer);
+  const str = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + frames * count * 2, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, count, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * count * 2, true); v.setUint16(32, count * 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, frames * count * 2, true);
+  let off = 44;
+  for (let i = 0; i < frames; i++) for (let c = 0; c < count; c++) {
+    const s = Math.max(-1, Math.min(1, flat[c][i]));
+    v.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true); off += 2;
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function download(blob) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `tablet-mictest-${analysers.length}ch.wav`;
+  a.click();
+}
+
+$("start").addEventListener("click", () => start($("device").value || undefined).catch((e) => {
+  $("verdictBox").hidden = false;
+  $("verdictBox").className = "box bad";
+  $("verdict").textContent = "Microfoon openen lukte niet.";
+  $("verdictHelp").textContent = String(e && e.message || e);
+}));
+$("device").addEventListener("change", () => start($("device").value));
+$("record").addEventListener("click", () => recordWav(10));
+</script>
+</body>
+</html>

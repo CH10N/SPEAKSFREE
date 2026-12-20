@@ -154,6 +154,8 @@ def _write_csv(path: Path, records: list[dict[str, Any]]) -> None:
 def _validate_engine_files(engine_name: str, config: dict[str, Any]) -> list[str]:
     entry = config["engines"][engine_name]
     missing: list[str] = []
+    if entry["kind"] == "deepgram":
+        return missing  # cloud route: nothing on disk
     model = project_path(entry["model_path"])
     if not model.exists():
         missing.append(str(model))
@@ -282,6 +284,11 @@ def main(argv: list[str] | None = None) -> int:
         manifest_path, items = load_corpus(args.manifest)
         models_config = load_json("config/models.json")
         engine_names = args.engines or list(models_config["engines"])
+        # Cloud routes only join when named explicitly: audio leaves the computer.
+        cloud_engines = load_json("config/cloud.json")["engines"]
+        for name in engine_names:
+            if name in cloud_engines and name not in models_config["engines"]:
+                models_config["engines"][name] = cloud_engines[name]
         unknown = [name for name in engine_names if name not in models_config["engines"]]
         if unknown:
             raise ValueError(f"Onbekende engines: {', '.join(unknown)}")

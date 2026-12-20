@@ -251,3 +251,14 @@ Logboek van elke afweging in dit project: wat er speelde, welke opties er waren,
 ## Nieuwe beslissingen
 
 Voeg hier nieuwe beslissingen toe als B29, B30, … met: datum, opties, keuze, waarom, metingen, open.
+
+## B29 Cloudtest-gereedschap (20-12)
+
+- **Uitvoering van B27, stap 1.** Geen keuze voor de cloud zelf, alleen meetgereedschap.
+- **Gebouwd:**
+  - `src/engines/deepgram_engine.py`: Deepgram als benchmark-engine. Offline = hele clip (nauwkeurigheid), near-live = in echte tijd streamen en per zin meten hoe lang na het eind van de spraak de tekst binnen is.
+  - `config/cloud.json`: cloud-engines staan apart van `models.json` en doen alleen mee als je ze bij naam noemt (audio gaat de deur uit). Standaard het EU-endpoint (`api.eu.deepgram.com`).
+  - `scripts/test-cloud.ps1`: vraagt de API-sleutel (niet opgeslagen), draait beide metingen op `dji_mini_baseline` en zet de vergelijking met large-turbo in `results/CLOUD_TEST.md` (`src/cloud_compare.py`).
+  - `scripts/tablet-mictest.ps1` + `web/mictest/`: testpagina voor de tablet. Toont per kanaal het niveau en zegt of de DJI-zenders los binnenkomen of als dubbel mono. Kan 10 s meerkanaals-wav opnemen. Chrome op de tablet moet het http-adres eenmalig als veilig markeren (instructie staat op de pagina).
+- **Getest:** unit tests en een nep-websocket voor de latency-meting; testpagina in Chrome met een nep-microfoon (herkent dubbel mono correct). Nog niet met een echte Deepgram-sleutel of de echte tablet.
+- **Open:** sleutel + run op de pc; tablettest met de DJI-ontvanger; daarna Jetson (B27).

@@ -20,6 +20,10 @@ def create_engine(name: str, config: dict[str, Any]) -> SpeechEngine:
         from .onnx_asr_engine import OnnxAsrEngine
 
         return OnnxAsrEngine(name, entry)
+    if kind == "deepgram":
+        from .deepgram_engine import DeepgramEngine
+
+        return DeepgramEngine(name, entry)
     raise ValueError(f"Onbekend engine-type: {kind}")
 
 

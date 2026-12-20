@@ -1,0 +1,29 @@
+{
+  "_note": "Cloud-routes voor de vergelijking. Alleen gebruikt als je ze expliciet noemt met --engines. Audio gaat dan naar de aanbieder.",
+  "engines": {
+    "deepgram-nova3": {
+      "kind": "deepgram",
+      "display_name": "Deepgram Nova-3 (cloud, Nederlands)",
+      "model_version": "nova-3",
+      "model": "nova-3",
+      "language": "nl",
+      "host": "api.deepgram.com",
+      "api_key_env": "DEEPGRAM_API_KEY",
+      "endpointing_ms": 300,
+      "license": "commerciële API, $0,0048/min streaming (dec 2026)",
+      "commercial_use": true
+    },
+    "deepgram-nova3-eu": {
+      "kind": "deepgram",
+      "display_name": "Deepgram Nova-3 via EU-endpoint",
+      "model_version": "nova-3",
+      "model": "nova-3",
+      "language": "nl",
+      "host": "api.eu.deepgram.com",
+      "api_key_env": "DEEPGRAM_API_KEY",
+      "endpointing_ms": 300,
+      "license": "commerciële API, EU-verwerking",
+      "commercial_use": true
+    }
+  }
+}
