@@ -2,7 +2,7 @@
 // en toont alleen de laatste paar zinnen, heel groot, met per spreker een grote
 // naam in de eigen kleur en een dikke kleurbalk.
 //
-// - Geen knoppen in beeld. Instellingen (letters, licht/donker, wie volgen,
+// - Alleen A-/A+ rechtsonder in beeld. Overige instellingen (letters, licht/donker, wie volgen,
 //   volledig scherm): houd de rechterbovenhoek 2 tellen ingedrukt.
 // - Live woorden: vaste woorden staan meteen zwart, alleen de laatste paar
 //   onzekere woorden zijn grijs.
@@ -10,8 +10,8 @@
 //   rustig bovenaan.
 // - Nieuwe tekst komt met een zachte fade-in; verder beweegt er niets.
 const MAX_LINES = 4;
-const SIZES = [40, 48, 56, 64, 72, 82, 94, 108];
-const DEFAULT_SIZE = 3;
+const SIZES = [28, 34, 40, 48, 56, 64, 72, 82, 94, 108];
+const DEFAULT_SIZE = 5;
 const QUIET_BEFORE_CUE_MS = 20000;
 const CUE_VISIBLE_MS = 6000;
 const HOLD_MS = 2000;
@@ -26,6 +26,8 @@ const el = {
   panel: document.querySelector('#panel'),
   speakers: document.querySelector('#speakers'),
   smaller: document.querySelector('#smaller'),
+  sizeDown: document.querySelector('#sizeDown'),
+  sizeUp: document.querySelector('#sizeUp'),
   bigger: document.querySelector('#bigger'),
   sizeLabel: document.querySelector('#sizeLabel'),
   theme: document.querySelector('#theme'),
@@ -36,7 +38,9 @@ const el = {
 };
 
 // Older versions stored a smaller size scale; start Oma-modus at its own default.
-let sizeIndex = Number(localStorage.getItem('oma.size') ?? DEFAULT_SIZE);
+// Two smaller steps were added in front: an older stored size moves up by two.
+const oldSize = localStorage.getItem('oma.size');
+let sizeIndex = Number(localStorage.getItem('oma.size2') ?? (oldSize !== null ? Number(oldSize) + 2 : DEFAULT_SIZE));
 if (!(sizeIndex >= 0 && sizeIndex < SIZES.length)) sizeIndex = DEFAULT_SIZE;
 let theme = localStorage.getItem('tablet.theme') || 'light';
 // Kerst look: off unless chosen in the settings or started with ?kerst=1.
@@ -60,7 +64,7 @@ function applyView() {
   localStorage.setItem('tablet.kerst', kerst ? 'on' : 'off');
   el.theme.textContent = theme === 'dark' ? 'Licht' : 'Donker';
   el.sizeLabel.textContent = `Letters ${sizeIndex + 1} / ${SIZES.length}`;
-  localStorage.setItem('oma.size', String(sizeIndex));
+  localStorage.setItem('oma.size2', String(sizeIndex));
   localStorage.setItem('tablet.theme', theme);
   localStorage.setItem('tablet.following', JSON.stringify([...following]));
 }
@@ -337,6 +341,8 @@ function changeSize(step) {
 
 el.smaller.addEventListener('click', () => changeSize(-1));
 el.bigger.addEventListener('click', () => changeSize(1));
+el.sizeDown.addEventListener('click', () => changeSize(-1));
+el.sizeUp.addEventListener('click', () => changeSize(1));
 el.kerst.addEventListener('click', () => { kerst = !kerst; applyView(); });
 el.theme.addEventListener('click', () => { theme = theme === 'dark' ? 'light' : 'dark'; applyView(); });
 el.full.addEventListener('click', () => {

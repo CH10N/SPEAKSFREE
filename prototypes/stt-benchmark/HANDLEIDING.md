@@ -120,7 +120,11 @@ alles.
 
 ## Instellingen op de tablet
 
-Er staan bewust geen knoppen in beeld. **Houd de rechterbovenhoek 2 tellen
+**Letters kleiner of groter:** tik rechtsonder op **A−** of **A+**. Die twee
+knoppen staan altijd in beeld (ook in de kerstversie) en de tablet onthoudt de
+grootte.
+
+Verder staan er bewust geen knoppen in beeld. **Houd de rechterbovenhoek 2 tellen
 ingedrukt** (er verschijnt een cirkeltje). Dan kun je:
 
 - **A− / A+**: letters kleiner of groter.
