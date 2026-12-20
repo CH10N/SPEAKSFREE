@@ -60,7 +60,7 @@ LEADING_PHRASES = [
 BACKCHANNEL = {
     "ja", "jaja", "jawel", "oké", "okay", "ok", "klopt", "precies", "inderdaad",
     "zeker", "mm", "mmm", "hm", "hmm", "haha", "hahaha", "ha", "ah", "oh", "nou",
-    "goed", "prima", "top", "eh", "ehm", "uh", "uhm", "um", "he", "hè",
+    "goed", "prima", "top", "o", "eh", "ehm", "uh", "uhm", "um", "he", "hè",
 }
 
 _WORD = r"[\wÀ-ÿ'’-]"
@@ -119,6 +119,8 @@ def _shorten_sentence(sentence: str) -> str:
     text = _tidy(text)
     if _is_backchannel(text):
         return ""
+    if text == _tidy(sentence.strip().lstrip("-–— ")):
+        return text  # niets weggehaald: precies laten zoals het was
     return text[:1].upper() + text[1:]
 
 
