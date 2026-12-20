@@ -1331,7 +1331,12 @@ class DjiLiveService:
         samples: np.ndarray,
         engine=None,
     ) -> None:
-        if self._voice_active(channel):
+        with self.lock:
+            # Once this fragment showed live words, keep them going: one doubtful
+            # 1.5 s window in a long story must not wipe the grey text. The final
+            # sentence still gets the full voice check.
+            already_shown = (channel, serial) in self.stable_lines
+        if self._voice_active(channel) and not already_shown:
             with self.lock:
                 tracker = (
                     self.energy_trackers[channel]

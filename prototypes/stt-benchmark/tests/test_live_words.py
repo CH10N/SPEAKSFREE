@@ -75,6 +75,32 @@ class LiveWordsTests(unittest.TestCase):
         self.service._run_partial(Path("."), *job)
         self.assertNotIn(0, self.service.partials)
 
+    def test_long_story_keeps_live_words_after_a_doubtful_window(self):
+        class Gate:
+            def __init__(self):
+                self.allow = True
+                self.calls = 0
+
+            def active_for(self, _channel):
+                return True
+
+            def live_verdict(self, *_args):
+                self.calls += 1
+                return self.allow
+
+        gate = Gate()
+        self.service.voiceprints = gate
+        self.service.stable_lines = {}
+        speak(self.service, 0, 5)
+        self.service._run_partial(Path("."), *self.service._next_partial_job())
+        self.assertIn(0, self.service.partials)
+        # Later in the same story one 1.5 s window looks like someone else.
+        gate.allow = False
+        speak(self.service, 0, 5)
+        self.service._run_partial(Path("."), *self.service._next_partial_job())
+        self.assertEqual(self.service.partials[0]["text"], "Wil je (900)")
+        self.assertEqual(gate.calls, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
