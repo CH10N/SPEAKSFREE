@@ -2,8 +2,8 @@
 // en toont alleen de laatste paar zinnen, heel groot, met per spreker een grote
 // naam in de eigen kleur en een dikke kleurbalk.
 //
-// - Alleen A-/A+ rechtsonder in beeld. Overige instellingen (letters, licht/donker, wie volgen,
-//   volledig scherm): houd de rechterbovenhoek 2 tellen ingedrukt.
+// - Alleen A-/A+ rechtsboven in beeld. Overige instellingen (letters, licht/donker, wie volgen,
+//   volledig scherm): houd de linkerbovenhoek 2 tellen ingedrukt.
 // - Live woorden: vaste woorden staan meteen zwart, alleen de laatste paar
 //   onzekere woorden zijn grijs.
 // - Meedoen: begint iemand te praten die een tijd stil was, dan staat zijn naam
@@ -292,7 +292,7 @@ async function keepScreenOn() {
   }
 }
 
-// --- Hidden settings: hold the top-right corner for 2 seconds. ---
+// --- Hidden settings: hold the top-left corner for 2 seconds. ---
 let holdTimer = null;
 let panelTimer = null;
 

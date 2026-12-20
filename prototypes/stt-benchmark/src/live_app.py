@@ -2014,7 +2014,7 @@ def start_page_html(tablet_url: str | None) -> str:
             f'<p class="url">{address}</p>'
             '<p class="small">Tablet en laptop moeten op hetzelfde wifi zitten. '
             'Op de tablet: tik één keer op het scherm voor volledig scherm. '
-            'Instellingen: houd de rechterbovenhoek 2 tellen ingedrukt.</p>'
+            'Instellingen: houd de linkerbovenhoek 2 tellen ingedrukt.</p>'
             '<p class="small"><a href="/">Naar de bediening op deze laptop</a></p></div>'
         )
     else:

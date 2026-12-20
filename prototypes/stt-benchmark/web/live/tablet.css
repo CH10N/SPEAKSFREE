@@ -51,7 +51,7 @@ body {
 .conversation {
   flex: 1;
   overflow: hidden;
-  padding: 24px max(28px, env(safe-area-inset-right)) 96px max(28px, env(safe-area-inset-left));
+  padding: 96px max(28px, env(safe-area-inset-right)) 32px max(28px, env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -128,17 +128,18 @@ body {
 
 .cue strong { color: var(--c); color: color-mix(in srgb, var(--c) 78%, var(--ink)); }
 
-/* Letters kleiner/groter: twee rustige knoppen rechtsonder, altijd bereikbaar. */
+/* Letters kleiner/groter: twee rustige knoppen rechtsboven, altijd bereikbaar. */
 .size-tools {
   position: fixed;
   right: 16px;
-  bottom: 16px;
+  top: 16px;
   z-index: 6;
   display: flex;
   gap: 12px;
   opacity: 0.55;
 }
 .size-tools:active, .size-tools:hover { opacity: 1; }
+:root[data-kerst="on"] .size-tools { top: 52px; }
 .size-tools button {
   min-width: 72px;
   height: 64px;
@@ -154,7 +155,7 @@ body {
 .corner {
   position: fixed;
   top: 0;
-  right: 0;
+  left: 0;
   width: 140px;
   height: 140px;
   z-index: 5;
@@ -164,7 +165,7 @@ body {
 .corner .ring {
   position: absolute;
   top: 24px;
-  right: 24px;
+  left: 24px;
   width: 64px;
   height: 64px;
   border-radius: 50%;
