@@ -275,7 +275,8 @@ def find_mic(requested: str | int | None) -> tuple[int | None, str, int]:
         if int(info["max_input_channels"]) < 1:
             raise RuntimeError(f"Apparaat {index} is geen microfoon: {info['name']}")
         return index, str(info["name"]), int(round(float(info["default_samplerate"])))
-    needle = str(requested).lower()
+    needle, nth = split_match_number(str(requested))
+    needle = needle.lower()
     preference = {"MME": 3, "Windows DirectSound": 2, "Windows WASAPI": 1}
     matches = [
         (preference.get(str(apis[int(info["hostapi"])]["name"]), 0), index, info)
@@ -287,5 +288,39 @@ def find_mic(requested: str | int | None) -> tuple[int | None, str, int]:
         raise RuntimeError(
             f"Geen microfoon gevonden met '{requested}'. Beschikbaar: " + "; ".join(names)
         )
-    _score, index, info = max(matches, key=lambda item: item[0])
+    # Each mic shows up once per Windows audio system (MME, DirectSound, WASAPI).
+    # Keep the preferred system, then take the nth of the identical mics there.
+    best = max(score for score, _index, _info in matches)
+    same_api = sorted((index, info) for score, index, info in matches if score == best)
+    if nth > len(same_api):
+        raise RuntimeError(
+            f"Microfoon '{requested}': er zijn er maar {len(same_api)} aangesloten met die naam."
+        )
+    index, info = same_api[nth - 1]
     return index, str(info["name"]), int(round(float(info["default_samplerate"])))
+
+
+def split_match_number(spec: str) -> tuple[str, int]:
+    """'Mojogear#2' -> ('Mojogear', 2): the second of several identical mics. Default 1."""
+    name, sep, number = spec.rpartition("#")
+    if sep and number.strip().isdigit() and int(number) >= 1:
+        return name.strip(), int(number)
+    return spec.strip(), 1
+
+
+def number_identical_mics(specs: list[str]) -> list[str]:
+    """Give repeated names without '#n' their own number, so 'Boya','Boya' -> 'Boya#1','Boya#2'."""
+    names = [split_match_number(parse_name(spec))[0].lower() for spec in specs]
+    seen: dict[str, int] = {}
+    numbered = []
+    for spec, name in zip(specs, names):
+        if names.count(name) > 1 and "#" not in parse_name(spec):
+            seen[name] = seen.get(name, 0) + 1
+            base, at, gain = spec.partition("@")
+            spec = f"{base.strip()}#{seen[name]}" + (at + gain if at else "")
+        numbered.append(spec)
+    return numbered
+
+
+def parse_name(spec: str) -> str:
+    return spec.partition("@")[0].strip()

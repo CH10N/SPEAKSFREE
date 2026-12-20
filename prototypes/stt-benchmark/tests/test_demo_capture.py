@@ -40,3 +40,38 @@ class ClipPlayerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IdenticalMicsTest(unittest.TestCase):
+    def test_split_match_number(self):
+        from src.demo_capture import split_match_number
+        self.assertEqual(split_match_number("Mojogear#2"), ("Mojogear", 2))
+        self.assertEqual(split_match_number("Mojogear"), ("Mojogear", 1))
+        self.assertEqual(split_match_number("Mic #x"), ("Mic #x", 1))
+
+    def test_numbers_repeated_names_only(self):
+        from src.demo_capture import number_identical_mics
+        self.assertEqual(
+            number_identical_mics(["Boya", "Boya@+6", "HyperX"]),
+            ["Boya#1", "Boya#2@+6", "HyperX"],
+        )
+        self.assertEqual(number_identical_mics(["Boya#2", "Boya#1"]), ["Boya#2", "Boya#1"])
+
+    def test_find_mic_picks_nth_identical_device(self):
+        import sys, types
+        from unittest import mock
+        from src.demo_capture import find_mic
+        devices = [
+            {"name": "USB Mic", "max_input_channels": 1, "hostapi": 0, "default_samplerate": 48000},
+            {"name": "USB Mic", "max_input_channels": 1, "hostapi": 0, "default_samplerate": 48000},
+            {"name": "USB Mic", "max_input_channels": 1, "hostapi": 1, "default_samplerate": 48000},
+        ]
+        fake = types.SimpleNamespace(
+            query_devices=lambda *a, **k: devices,
+            query_hostapis=lambda: [{"name": "MME"}, {"name": "Windows WASAPI"}],
+        )
+        with mock.patch.dict(sys.modules, {"sounddevice": fake}):
+            self.assertEqual(find_mic("usb mic")[0], 0)
+            self.assertEqual(find_mic("usb mic#2")[0], 1)
+            with self.assertRaises(RuntimeError):
+                find_mic("usb mic#3")

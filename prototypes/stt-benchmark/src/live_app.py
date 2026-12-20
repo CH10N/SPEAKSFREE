@@ -696,7 +696,7 @@ class DjiLiveService:
 
     def _hardware_multi_capture(self):
         """Every DJI receiver plus any extra USB mics, as one multi-channel input."""
-        from .demo_capture import find_mic
+        from .demo_capture import find_mic, number_identical_mics
         from .multi_capture import MultiCapture, SoundDeviceCapture, parse_extra_mic
 
         factories = []
@@ -709,7 +709,7 @@ class DjiLiveService:
                 ),
                 0.0,
             ))
-        for spec in self.extra_mics:
+        for spec in number_identical_mics(self.extra_mics):
             name, gain = parse_extra_mic(spec)
             index, found_name, _rate = find_mic(name)
             factories.append((
