@@ -30,6 +30,7 @@ const elements = {
   crosstalk: document.querySelector('#crosstalkToggle'),
   crosstalkInfo: document.querySelector('#crosstalkInfo'),
   liveWords: document.querySelector('#liveWordsToggle'),
+  summary: document.querySelector('#summaryToggle'),
   voiceprint: document.querySelector('#voiceprintToggle'),
   voiceprintInfo: document.querySelector('#voiceprintInfo'),
   voices: [],
@@ -202,6 +203,7 @@ function renderStatus(status) {
     elements.silenceValue.textContent = `${status.settings.silence_ms} ms`;
     elements.crosstalk.checked = status.settings.crosstalk_enabled;
     elements.liveWords.checked = status.settings.live_words;
+    elements.summary.checked = status.settings.summary_mode === true;
     if (elements.voiceprint) elements.voiceprint.checked = status.settings.voiceprint_enabled !== false;
     if (status.settings.table_min_dbfs !== undefined) {
       elements.table.value = status.settings.table_min_dbfs;
@@ -271,6 +273,7 @@ function scheduleSave() {
         silence_ms: Number(elements.silence.value),
         crosstalk_enabled: elements.crosstalk.checked,
         live_words: elements.liveWords.checked,
+        summary_mode: elements.summary.checked,
         voiceprint_enabled: elements.voiceprint.checked,
         table_min_dbfs: Number(elements.table.value),
       });
@@ -339,6 +342,7 @@ elements.silence.addEventListener('input', () => {
 
 elements.crosstalk.addEventListener('change', scheduleSave);
 elements.liveWords.addEventListener('change', scheduleSave);
+elements.summary.addEventListener('change', scheduleSave);
 elements.voiceprint.addEventListener('change', scheduleSave);
 elements.table.addEventListener('input', () => {
   elements.tableValue.textContent = `${elements.table.value} dBFS`;

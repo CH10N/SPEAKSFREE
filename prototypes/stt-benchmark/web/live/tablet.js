@@ -77,18 +77,25 @@ function isFollowed(channel) {
 
 // Consecutive sentences of one speaker form one turn. Each turn gets a key
 // that stays the same while it grows, so only new turns fade in.
-function groupTurns(messages, partials) {
+function groupTurns(messages, partials, short = false) {
   const turns = [];
   for (const message of messages) {
     const last = turns[turns.length - 1];
-    const line = { text: message.display_text || message.text, live: false };
+    // Samenvattingsmodus: the shorter version; a sentence that was only a nod is left out.
+    const text = short && typeof message.short_text === 'string' ? message.short_text : (message.display_text || message.text);
+    if (!text) continue;
+    const line = { text, live: false };
     // Table-mic lines can carry different names (recognised voices): group by name too.
     if (last && last.channel === message.channel && last.speaker === message.speaker) last.lines.push(line);
     else turns.push({ key: `${message.channel}:${message.id}`, channel: message.channel, speaker: message.speaker, color: message.color, lines: [line] });
   }
   for (const partial of partials) {
     const last = turns[turns.length - 1];
-    const line = { text: partial.text, stable: partial.stable ?? '', tail: partial.tail ?? partial.text, live: true };
+    let line = { text: partial.text, stable: partial.stable ?? '', tail: partial.tail ?? partial.text, live: true };
+    if (short && typeof partial.short_stable === 'string') {
+      line = { ...line, stable: partial.short_stable, tail: partial.short_tail ?? '' };
+      if (!line.stable && !line.tail) continue;
+    }
     if (last && last.channel === partial.channel) last.lines.push(line);
     else turns.push({ key: `${partial.channel}:live`, channel: partial.channel, speaker: partial.speaker, color: partial.color, lines: [line] });
   }
@@ -115,13 +122,13 @@ function renderLine(line) {
   return `<p class="line live">${stable}${tail}</p>`;
 }
 
-function renderConversation(messages, partials, names) {
+function renderConversation(messages, partials, names, short = false) {
   const key = messages.map((m) => m.id).join(',') + '|' + partials.map((p) => `${p.channel}:${p.text}`).join('/')
-    + '|' + names.join(',') + '|' + [...following] + '|' + sizeIndex;
+    + '|' + names.join(',') + '|' + [...following] + '|' + sizeIndex + '|' + short;
   if (key === lastConversationKey) return;
   lastConversationKey = key;
 
-  const turns = lastLines(groupTurns(messages, partials), MAX_LINES);
+  const turns = lastLines(groupTurns(messages, partials, short), MAX_LINES);
   el.empty.classList.toggle('hidden', turns.length > 0);
 
   const existing = new Map();
@@ -223,7 +230,8 @@ function render() {
   if (!lastStatus) return;
   const channels = lastStatus.channels || [];
   renderSpeakers(channels);
-  renderConversation(lastStatus.messages || [], lastStatus.partials || [], channels.map((c) => c.speaker));
+  const short = Boolean(lastStatus.settings && lastStatus.settings.summary_mode);
+  renderConversation(lastStatus.messages || [], lastStatus.partials || [], channels.map((c) => c.speaker), short);
 }
 
 // After the app restarts with new screen code, reload this page once by itself.

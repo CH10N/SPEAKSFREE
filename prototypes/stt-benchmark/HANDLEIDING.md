@@ -108,6 +108,16 @@ is staat de naam erbij, bv. "Opa (tafel)".
 - Begint iemand te praten die een tijd stil was, dan staat bovenaan rustig
   "**[naam] praat nu ook mee**".
 
+### Samenvattingsmodus (minder lezen)
+
+Hoort oma een deel zelf? Zet dan op de laptop bij **Instellingen** het vinkje
+**Samenvattingsmodus op de tablet** aan. De tablet toont dan een kortere versie
+van elke zin: "eh", "zeg maar", "weet je", "gewoon", aanloopjes als "ja, nou"
+en herhaalde woorden gaan weg, en losse "ja", "oké" of "haha" verschijnen niet
+meer. "Nee", "niet" en namen blijven altijd staan, dus de betekenis verandert
+niet. De keuze blijft bewaard, ook na herstarten. Het laptopscherm toont nog
+alles.
+
 ## Instellingen op de tablet
 
 Er staan bewust geen knoppen in beeld. **Houd de rechterbovenhoek 2 tellen

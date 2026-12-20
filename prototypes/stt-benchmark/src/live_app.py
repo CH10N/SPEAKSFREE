@@ -36,6 +36,7 @@ from .hallucinations import remove_hallucinations
 from .voiceprint import VoiceprintFilter
 from .table_mic import TABLE_COLOR, TABLE_NAME, TableMic
 from .anchoring import StableLine
+from .summary import shorten, shorten_live
 from .engines import create_engine
 from .paths import PROJECT_ROOT, load_json, project_path
 from .raw_wasapi import RawWasapiCapture
@@ -56,6 +57,7 @@ DEFAULT_COLORS = (
 # One DJI Mic 3 receiver gives at most 4 separate USB channels (Q mode).
 MAX_CHANNELS = 8
 SPEAKER_NAMES_FILE = "config/speakers.local.json"
+TABLET_SETTINGS_FILE = "config/tablet.local.json"
 APP_STARTED = str(time.time())
 
 
@@ -407,6 +409,8 @@ class DjiLiveService:
         self.voice_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voiceprint")
         # Live words: grey text of the sentence that is still being spoken.
         self.live_words = True
+        # Samenvattingsmodus: the tablet shows a shorter version of each sentence.
+        self.summary_mode = load_tablet_settings().get("summary_mode", False) is True
         self.partial_min_seconds = 0.8
         self.partial_step_seconds = 0.7
         self.partial_engine = None
@@ -1378,6 +1382,9 @@ class DjiLiveService:
                 "stable": stable,
                 "tail": tail,
             }
+            short_stable, short_tail = shorten_live(stable, tail)
+            self.partials[channel]["short_stable"] = short_stable
+            self.partials[channel]["short_tail"] = short_tail
 
     def _publish(
         self,
@@ -1467,6 +1474,8 @@ class DjiLiveService:
                 # What the tablet shows: same as text, but with live words that
                 # were already locked kept in place so the line doesn't jump.
                 "display_text": display or text,
+                # Shorter version for the summary mode; "" = only a nod ("ja", "oké").
+                "short_text": shorten(display or text),
                 "raw_text": raw,
                 "corrected": text.casefold() != raw.casefold(),
                 "time": datetime.now().astimezone().strftime("%H:%M:%S"),
@@ -1494,6 +1503,9 @@ class DjiLiveService:
                 self.live_words = bool(payload["live_words"])
                 if not self.live_words:
                     self.partials.clear()
+            if "summary_mode" in payload:
+                self.summary_mode = bool(payload["summary_mode"])
+                save_tablet_settings({"summary_mode": self.summary_mode})
             if "crosstalk_enabled" in payload:
                 self.crosstalk_enabled = bool(payload["crosstalk_enabled"])
             if "table_min_dbfs" in payload:
@@ -1646,6 +1658,7 @@ class DjiLiveService:
                     "voiceprint_enabled": self.voiceprints.enabled,
                     "table_min_dbfs": self.table_min_dbfs,
                     "live_words": self.live_words,
+                    "summary_mode": getattr(self, "summary_mode", False),
                     "crosstalk_margin_db": self.crosstalk_margin_db,
                 },
                 "voiceprint": self.voiceprints.status(self.channels),
@@ -1930,6 +1943,23 @@ def save_speaker_names(names: list[str]) -> None:
         target = project_path(SPEAKER_NAMES_FILE)
         target.write_text(
             json.dumps({"names": names}, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
+def load_tablet_settings() -> dict[str, Any]:
+    try:
+        data = load_json(TABLET_SETTINGS_FILE)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_tablet_settings(settings: dict[str, Any]) -> None:
+    try:
+        project_path(TABLET_SETTINGS_FILE).write_text(
+            json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8"
         )
     except OSError:
         pass
