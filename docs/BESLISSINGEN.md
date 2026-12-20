@@ -39,6 +39,10 @@ Logboek van elke afweging in dit project: wat er speelde, welke opties er waren,
 | B26 | 20-12 | Lettergrootte | A−/A+ altijd zichtbaar, rechtsboven | Staat |
 | B27 | 20-12 | Zonder laptop | Eerst cloud testen, dan Jetson | Loopt |
 | B28 | 20-12 | Commercieel | Alles vastleggen; repo privé | Loopt |
+| B29 | 20-12 | Cloudtest-gereedschap | Deepgram als meet-engine, tablet-mictest | Gebouwd, test open |
+| B30 | 20-12 | Kwaliteitspoort | CI-tests op GitHub, CLAUDE.md, geen merge met rode tests | Staat |
+| B31 | 20-12 | Licentie origineel | Conceptafspraak met de maker | Concept, invullen |
+| B32 | 20-12 | Privé repo en `main` | Import naar privé repo, ruleset met Pro | Stappen klaar, uitvoeren |
 
 ---
 
@@ -246,7 +250,8 @@ Logboek van elke afweging in dit project: wat er speelde, welke opties er waren,
 4. Cloud-test (Deepgram) en daarna Jetson (B27).
 5. Licentie/afspraak met de maker van het origineel en privé repo (B28).
 6. Wens van de broer: zijn originele weergave als optie met een wisselknop (18-12 gevraagd, nog niet gebouwd).
-7. Bestaande testfouten: 2 tests in `tests/test_start_page.py` (QR) faalden al vóór het overspraakwerk.
+7. ~~Bestaande testfouten in `tests/test_start_page.py` (QR)~~: opgelost in B30.
+8. Licentieafspraak invullen en tekenen (B31). Repo privé maken en `main` beschermen (B32).
 
 ## Nieuwe beslissingen
 
@@ -262,3 +267,27 @@ Voeg hier nieuwe beslissingen toe als B29, B30, … met: datum, opties, keuze, w
   - `scripts/tablet-mictest.ps1` + `web/mictest/`: testpagina voor de tablet. Toont per kanaal het niveau en zegt of de DJI-zenders los binnenkomen of als dubbel mono. Kan 10 s meerkanaals-wav opnemen. Chrome op de tablet moet het http-adres eenmalig als veilig markeren (instructie staat op de pagina).
 - **Getest:** unit tests en een nep-websocket voor de latency-meting; testpagina in Chrome met een nep-microfoon (herkent dubbel mono correct). Nog niet met een echte Deepgram-sleutel of de echte tablet.
 - **Open:** sleutel + run op de pc; tablettest met de DJI-ontvanger; daarna Jetson (B27).
+
+## B30 Kwaliteitspoort: CI, CLAUDE.md, testregel (20-12)
+
+- **Vraag gebruiker:** snel een poort zodat er geen kapotte code op `main` komt; CI/CD nodig?; CLAUDE.md in het Engels (minder tokens).
+- **Opties CI:** GitHub Actions op Ubuntu (goedkoop, snel) / op Windows (lijkt op de echte pc, maar telt 2× zo zwaar in het gratis tegoed van privé repo's) / geen CI.
+- **Keuze:** GitHub Actions op Ubuntu, Python 3.11, bij elke push en pull request (`.github/workflows/ci.yml`, check `tests`). Tests hebben geen GPU, mics of modellen nodig.
+- **CD:** niet nodig (lokale Windows-app, niets uit te rollen). Wel: tag `vX.Y.Z` → zip als GitHub-release (`release.yml`), handig voor latere klanten. Modellen zitten er niet in.
+- **CLAUDE.md:** in het Engels (minder tokens, standaard voor Claude). Regels: app-uitvoer en `docs/` blijven Nederlands, lokaal eerst, elke beslissing hier loggen, niet mergen of pushen met rode tests, kerst-MVP eerst.
+- **QR-tests:** de 2 fouten in `tests/test_start_page.py` kwamen doordat `segno` (QR-bibliotheek) ontbrak; de app laat dan alleen het adres zien. Die 2 tests worden nu overgeslagen als `segno` er niet is, en draaien wel in CI. Gemeten: 130 geslaagd met `segno`, 128 + 2 overgeslagen zonder.
+- **Open:** CI als verplichte check instellen (B32).
+
+## B31 Licentieafspraak met de maker van het origineel (20-12)
+
+- **Waarom:** het originele SPEAKSFREE heeft geen licentie (B28); zonder afspraak mag het niet commercieel gebruikt worden.
+- **Gedaan:** eenvoudig concept in `docs/LICENTIE-AFSPRAAK.md`. Open in te vullen: eigendom van het vervolgwerk en de naam, exclusief of niet, percentage van omzet of winst of een eenmalig bedrag, wat er gebeurt bij verkoop of investeerder, wensen van de maker (bijv. zijn weergave als optie, naamsvermelding).
+- **Commercieel:** een getekende afspraak is nodig voor verkoop, investeerders of een bedrijf. Liefst omzetdeel met een maximum of een eenmalig bedrag, zodat het later geen rem op verkoop of overname is.
+- **Let op:** geen juridisch advies; laten nakijken voor er geld mee verdiend wordt.
+
+## B32 Privé repo en `main` beschermen (20-12)
+
+- **Situatie:** de broer zet het origineel privé. Dan blijft de fork `CH10N/speaksfree` openbaar (losgekoppeld). Plan: via *Import repository* een nieuw privé repo, daarna de openbare fork verwijderen.
+- **Bescherming:** branch-regels op een privé repo vragen GitHub Pro (gratis alleen op openbare repo's, volgens docs.github.com "About rulesets"). Opties: Pro nemen (± $4/maand) / zonder Pro: CI draait, maar de regel is alleen een afspraak.
+- **Stappen:** `docs/REPO-INRICHTING.md`.
+- **Open:** keuze Pro ja/nee; import uitvoeren.

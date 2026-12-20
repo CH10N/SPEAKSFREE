@@ -1,0 +1,26 @@
+name: Release zip
+
+# Push a tag like v0.1.0 to get a zip of the app attached to a GitHub release.
+# Models are not included (too big); the setup scripts download them.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build zip
+        run: |
+          name="speaksfree-${GITHUB_REF_NAME}"
+          git archive --format=zip --prefix="${name}/" -o "${name}.zip" HEAD
+          ls -l "${name}.zip"
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "speaksfree-${GITHUB_REF_NAME}.zip" --generate-notes
