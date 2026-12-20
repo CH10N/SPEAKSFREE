@@ -173,6 +173,9 @@ class ChannelSegmenter:
         self.noise_floor_db = -70.0
         self.start_threshold_db = -55.0
         self.stop_threshold_db = -61.0
+        # Lowest allowed start threshold. A table mic hears people from afar
+        # and may go lower than a clip-on mic.
+        self.floor_db = -55.0
 
     def configure(
         self,
@@ -182,7 +185,7 @@ class ChannelSegmenter:
     ) -> None:
         self.noise_margin_db = max(6.0, min(24.0, float(noise_margin_db)))
         self.minimum_voice_dbfs = max(
-            -55.0, min(-20.0, float(minimum_voice_dbfs))
+            self.floor_db, min(-20.0, float(minimum_voice_dbfs))
         )
         self.silence_frames_target = int(
             self.sample_rate * max(200, min(2000, int(silence_ms))) / 1000
@@ -192,7 +195,7 @@ class ChannelSegmenter:
     def _update_thresholds(self) -> None:
         adaptive_threshold = self.noise_floor_db + self.noise_margin_db
         self.start_threshold_db = max(
-            -55.0,
+            self.floor_db,
             min(-20.0, max(adaptive_threshold, self.minimum_voice_dbfs)),
         )
         self.stop_threshold_db = self.start_threshold_db - self.hysteresis_db
@@ -348,6 +351,8 @@ class DjiLiveService:
         self.table_mic_spec = (table_mic or "").strip() or None
         self.table: TableMic | None = None
         self.table_mic_error: str | None = None
+        # Speech threshold of the table mic (adjustable in Instellingen).
+        self.table_min_dbfs = -65.0
         self.devices: list[dict[str, Any]] = []
         self.max_channels = max(1, min(MAX_CHANNELS, int(max_channels)))
         if demo is not None:
@@ -948,13 +953,16 @@ class DjiLiveService:
                 rms = clean_levels[index]
                 peak = input_peaks[index]
                 with self.lock:
+                    self.segmenters[index].floor_db = (
+                        self.table_min_dbfs if self.is_table(index) else -55.0
+                    )
                     self.levels[index] = input_levels[index]
                     self.peaks[index] = peak
                     self.segmenters[index].configure(
                         self.noise_margin_db,
                         # A table mic hears everyone from afar: much quieter than
                         # a clip-on mic, so only its own room noise sets the bar.
-                        -55.0 if self.is_table(index) else self.minimum_voice_dbfs,
+                        self.table_min_dbfs if self.is_table(index) else self.minimum_voice_dbfs,
                         self.silence_ms,
                     )
                 was_active = self.segmenters[index].active
@@ -1483,6 +1491,8 @@ class DjiLiveService:
                     self.partials.clear()
             if "crosstalk_enabled" in payload:
                 self.crosstalk_enabled = bool(payload["crosstalk_enabled"])
+            if "table_min_dbfs" in payload:
+                self.table_min_dbfs = max(-80.0, min(-30.0, float(payload["table_min_dbfs"])))
             if "voiceprint_enabled" in payload:
                 self.voiceprints.set_enabled(bool(payload["voiceprint_enabled"]))
             if "crosstalk_margin_db" in payload:
@@ -1629,6 +1639,7 @@ class DjiLiveService:
                     "hysteresis_db": 6.0,
                     "crosstalk_enabled": self.crosstalk_enabled,
                     "voiceprint_enabled": self.voiceprints.enabled,
+                    "table_min_dbfs": self.table_min_dbfs,
                     "live_words": self.live_words,
                     "crosstalk_margin_db": self.crosstalk_margin_db,
                 },

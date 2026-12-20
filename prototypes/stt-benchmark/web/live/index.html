@@ -85,6 +85,11 @@
           <small>Hoort een microfoon de buurman, dan blijft alleen de tekst van de luidste zender staan.</small>
           <small id="crosstalkInfo"></small>
         </div>
+        <div id="tableSetting" class="hidden">
+          <label for="tableSlider">Tafelmicrofoon, spraakgrens: <strong id="tableValue">−65 dBFS</strong></label>
+          <input id="tableSlider" type="range" min="-80" max="-30" step="1" value="-65" />
+          <small>Lager pakt zachtere en verder weg zittende stemmen op; hoger negeert meer geroezemoes. Na het aanzetten van de microfoon: klik op "Opnieuw kalibreren".</small>
+        </div>
         <div>
           <label for="voiceprintToggle"><input id="voiceprintToggle" type="checkbox" checked /> Stemafdrukken</label>
           <small>Iedereen leert de app eerst de eigen stem (knop <em>Stem leren</em> op de zenderkaart, 10 seconden praten). Daarna verschijnt op een microfoon alleen tekst die bij die stem past; de buurman verdwijnt. Werkt samen met het overspraakfilter. Alles blijft op deze computer.</small>

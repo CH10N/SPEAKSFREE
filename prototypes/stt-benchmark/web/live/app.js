@@ -33,6 +33,9 @@ const elements = {
   voiceprint: document.querySelector('#voiceprintToggle'),
   voiceprintInfo: document.querySelector('#voiceprintInfo'),
   voices: [],
+  tableSetting: document.querySelector('#tableSetting'),
+  table: document.querySelector('#tableSlider'),
+  tableValue: document.querySelector('#tableValue'),
 };
 
 let currentStatus = null;
@@ -200,6 +203,10 @@ function renderStatus(status) {
     elements.crosstalk.checked = status.settings.crosstalk_enabled;
     elements.liveWords.checked = status.settings.live_words;
     if (elements.voiceprint) elements.voiceprint.checked = status.settings.voiceprint_enabled !== false;
+    if (status.settings.table_min_dbfs !== undefined) {
+      elements.table.value = status.settings.table_min_dbfs;
+      elements.tableValue.textContent = `${status.settings.table_min_dbfs.toFixed(0)} dBFS`;
+    }
     settingsLoaded = true;
   }
 
@@ -211,6 +218,7 @@ function renderStatus(status) {
   }
 
   renderVoices(status);
+  elements.tableSetting.classList.toggle('hidden', !status.channels.some((c) => c.table));
 
   const warnings = [];
   if (status.calibrating && status.running) {
@@ -264,6 +272,7 @@ function scheduleSave() {
         crosstalk_enabled: elements.crosstalk.checked,
         live_words: elements.liveWords.checked,
         voiceprint_enabled: elements.voiceprint.checked,
+        table_min_dbfs: Number(elements.table.value),
       });
     } catch (error) {
       elements.warning.textContent = error.message;
@@ -331,6 +340,10 @@ elements.silence.addEventListener('input', () => {
 elements.crosstalk.addEventListener('change', scheduleSave);
 elements.liveWords.addEventListener('change', scheduleSave);
 elements.voiceprint.addEventListener('change', scheduleSave);
+elements.table.addEventListener('input', () => {
+  elements.tableValue.textContent = `${elements.table.value} dBFS`;
+  scheduleSave();
+});
 
 // Voice fingerprints: one small row per transmitter card.
 let voiceKeys = [];
